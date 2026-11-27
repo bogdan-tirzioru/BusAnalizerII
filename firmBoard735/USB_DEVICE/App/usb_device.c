@@ -49,6 +49,7 @@ USBD_HandleTypeDef hUsbDeviceHS;
  * -- Insert your variables declaration here --
  */
 /* USER CODE BEGIN 0 */
+#include "usb_revb_bringup.h"
 extern UART_HandleTypeDef huart1;
 extern PCD_HandleTypeDef hpcd_USB_OTG_HS;
 /* USER CODE END 0 */
@@ -131,7 +132,11 @@ void MX_USB_DEVICE_Init(void)
   printf("USB: PC2_C/PC3_C analog switches forced closed, PMCR=0x%08lX\r\n",
          (unsigned long)SYSCFG->PMCR);
 
+#if BA2_USB_BRINGUP_TEST
+  BA2_UsbBringup_PrePhy();   /* Rev B: PD9 osc enable, PD8 PHY reset */
+#else
   USB_ExternalPhyReset();
+#endif
 
   /* USER CODE END USB_DEVICE_Init_PreTreatment */
 
@@ -141,6 +146,9 @@ void MX_USB_DEVICE_Init(void)
     Error_Handler();
   }
   printf("USB: USBD_Init OK\r\n");
+#if BA2_USB_BRINGUP_TEST
+  BA2_UsbBringup_Ulpi();     /* core in ULPI mode, still soft-disconnected */
+#endif
 
   if (USBD_RegisterClass(&hUsbDeviceHS, &USBD_CDC) != USBD_OK)
   {
@@ -162,8 +170,12 @@ void MX_USB_DEVICE_Init(void)
 
   /* USER CODE BEGIN USB_DEVICE_Init_PostTreatment */
   HAL_PWREx_EnableUSBVoltageDetector();
+#if BA2_USB_BRINGUP_TEST
+  BA2_UsbBringup_PostStart(); /* no forced reconnect in the bring-up build */
+#else
   HAL_Delay(100U); /* Preserve pre-reconnect timing pending A/B tests. */
   USB_DiagReconnect();
+#endif
   printf("USB: HS/ULPI initialization complete\r\n");
 
   /* USER CODE END USB_DEVICE_Init_PostTreatment */
