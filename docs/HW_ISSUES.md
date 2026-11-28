@@ -3,9 +3,9 @@
 Problems found on built or reviewed boards, to be fixed in the next hardware revision.
 Add new issues at the end of the table and give each one the next ID.
 
-**Revision scope:** The current revisions cover function and performance only. ESD protection and EMC are out of scope and are tracked here as `Deferred` for a later revision (Bogdan, 2026-11-28).
+**Revision scope:** Rev B covers function and performance only; ESD protection and EMC were out of scope for it. A Rev C, if built, will add ESD and EMC and fix the hardware bugs logged here (Bogdan, 2026-11-28).
 
-**Status values:** `Open` (fix not yet in the design), `Fixed in design` (corrected in schematic/layout, not yet built), `Verified` (fix confirmed on a built board), `Design option` (intentional, not a defect; decision pending), `Deferred` (out of scope for the current revision), `Won't fix`.
+**Status values:** `Open` (fix not yet in the design), `Fixed in design` (corrected in schematic/layout, not yet built), `Verified` (fix confirmed on a built board), `Design option` (intentional, not a defect; decision pending), `Won't fix`.
 
 **Source values:** `Hardware` (seen on a real board), `Review` (found in a design review, not yet confirmed on hardware).
 
@@ -16,7 +16,7 @@ Add new issues at the end of the table and give each one the next ID.
 | HW-001 | Rev B | MCU power / USB FS | VDD33USB (pin 91) and VDD50USB (pin 90) unconnected | Hardware | Open | Rev C |
 | HW-002 | Rev B | CAN1 isolation | CAN1 isolation barrier bridged by planes and traces | Review, confirmed by designer | Open | Rev C |
 | HW-003 | Rev B | USB test access | Too few test pads in the USB block | Review | Open | Rev C |
-| HW-005 | Rev B | USB ESD / EMC | No USB ESD protection | Review | Deferred | Later revision |
+| HW-005 | Rev B | USB ESD / EMC | No USB ESD protection | Review | Open | Rev C |
 | HW-004 | Rev B | USB3300 clock | Two 24 MHz source options (Q1 crystal and X1 oscillator) on PHY XI | Review | Design option | Rev C |
 
 ## Details
@@ -78,7 +78,7 @@ Add new issues at the end of the table and give each one the next ID.
 - **Found:** 2026-11-27, Rev B pre-order review (split out of HW-003 on 2026-11-28)
 - **Source:** Review
 - **Problem:** No ESD protection on the USB lines.
-- **Scope:** ESD and EMC are out of scope for the current revisions, which cover function and performance only (Bogdan, 2026-11-28).
-- **Fix for a later revision:**
+- **Scope:** ESD and EMC were out of scope for Rev B (function and performance only). Planned for Rev C (Bogdan, 2026-11-28).
+- **Fix for next revision:**
   - [ ] Add a low-capacitance USB ESD array at the connector(s).
-- **Status:** Deferred
+- **Status:** Open (planned for Rev C)
