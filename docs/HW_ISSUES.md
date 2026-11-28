@@ -12,7 +12,7 @@ Add new issues at the end of the table and give each one the next ID.
 | ID | Rev found | Area | Title | Source | Status | Fix in |
 |----|-----------|------|-------|--------|--------|--------|
 | HW-001 | Rev B | MCU power / USB FS | VDD33USB (pin 91) and VDD50USB (pin 90) unconnected | Hardware | Open | Rev C |
-| HW-002 | Rev B | CAN1 isolation | CAN1 isolation barrier bridged by planes and traces | Review | Open | Rev C |
+| HW-002 | Rev B | CAN1 isolation | CAN1 isolation barrier bridged by planes and traces | Review, confirmed by designer | Open | Rev C |
 | HW-003 | Rev B | USB protection / test | No USB ESD protection, too few test pads | Review | Open | Rev C |
 | HW-004 | Rev B | USB3300 clock | Two 24 MHz sources (Q1 crystal and X1 oscillator) on PHY XI | Review | Open | Rev C |
 
@@ -35,15 +35,15 @@ Add new issues at the end of the table and give each one the next ID.
 ### HW-002 — CAN1 isolation barrier bridged
 
 - **Board:** Rev B
-- **Found:** 2026-11-27, Rev B pre-order review (not confirmed on hardware)
-- **Source:** Review
-- **Problem:** The L2 DGND and L3 +3V3 planes extend across the CAN1 isolated area, and logic traces cross over it, bridging the ADM3055E isolation barrier.
+- **Found:** 2026-11-27, Rev B pre-order review. Confirmed by Bogdan on 2026-11-28 as a real design issue.
+- **Source:** Review, confirmed by designer
+- **Problem:** The inner layers (L2 DGND and L3 +3V3 planes) extend across the CAN1 isolated area, and logic traces cross over it, bridging the ADM3055E isolation barrier.
 - **Impact:** CAN1 is not galvanically isolated; creepage/clearance not met.
 - **Fix for next revision:**
-  - [ ] Cut logic planes back at the isolation barrier, keeping the full gap under the ADM3055E.
+  - [ ] Remove all inner-layer copper (L2 and L3 planes) across the CAN1 isolation barrier, keeping the full gap under the ADM3055E.
   - [ ] Reroute any logic traces out of the isolated area.
   - [ ] Check creepage/clearance for CAN1 and CAN2.
-- **Status:** Open (reported)
+- **Status:** Open (confirmed)
 
 ### HW-003 — No USB ESD protection, too few test pads
 
