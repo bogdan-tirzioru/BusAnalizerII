@@ -1,7 +1,7 @@
 # BusAnalyzer II — Hardware Issues Log
 
 Problems found on built or reviewed boards, to be fixed in the next hardware revision.
-Add new issues at the end of the table and give each one the next ID.
+New issues get the next free ID and go under **To be reviewed** until confirmed. Move an issue to **Confirmed** once Bogdan confirms it; IDs never change.
 
 **Revision scope:** Rev B covers function and performance only; ESD protection and EMC were out of scope for it. A Rev C, if built, will add ESD and EMC and fix the hardware bugs logged here (Bogdan, 2026-11-28).
 
@@ -11,20 +11,34 @@ Add new issues at the end of the table and give each one the next ID.
 
 ## Summary
 
+**Confirmed**
+
 | ID | Rev found | Area | Title | Source | Status | Fix in |
 |----|-----------|------|-------|--------|--------|--------|
 | HW-001 | Rev B | MCU power / USB FS | VDD33USB (pin 91) and VDD50USB (pin 90) unconnected | Hardware | Open | Rev C |
 | HW-002 | Rev B | CAN1 isolation | CAN1 isolation barrier bridged by planes and traces | Review, confirmed by designer | Open | Rev C |
+
+**To be reviewed**
+
+| ID | Rev found | Area | Title | Source | Status | Fix in |
+|----|-----------|------|-------|--------|--------|--------|
 | HW-003 | Rev B | USB test access | Too few test pads in the USB block | Review | Open | Rev C |
 | HW-005 | Rev B | USB ESD / EMC | No USB ESD protection | Review | Open | Rev C |
-| HW-004 | Rev B | USB3300 clock | Two 24 MHz source options (Q1 crystal and X1 oscillator) on PHY XI | Review | Design option | Rev C |
 | HW-006 | Rev B | MCU power / reset | PDR_ON (pin 142) left floating | Review | Open | Rev C |
 | HW-007 | Rev B | Power input | USB-C VBUS, micro-USB VBUS and SV1 +5V tied together with no isolation | Review | Open | Rev C |
 | HW-008 | Rev B | MCU power | VCAP_1 (pin 68) not tied to VCAP_2/VCAP_3 | Review | Open | Rev C |
 | HW-009 | Rev B | BOM | BOM values missing or mismatched (R5, Q3, Res2 lines, IC1 order code) | Review | Open | Rev B build |
+
+**Design options**
+
+| ID | Rev found | Area | Title | Source | Status | Fix in |
+|----|-----------|------|-------|--------|--------|--------|
+| HW-004 | Rev B | USB3300 clock | Two 24 MHz source options (Q1 crystal and X1 oscillator) on PHY XI | Review | Design option | Rev C |
 | HW-010 | Rev B | CAN | 124 Ω split termination always fitted on both channels | Review | Design option | Rev C |
 
-## Details
+## Confirmed
+
+Issues confirmed by Bogdan (on hardware or by design check). These will be fixed in Rev C.
 
 ### HW-001 — VDD33USB (pin 91) and VDD50USB (pin 90) unconnected
 
@@ -53,6 +67,10 @@ Add new issues at the end of the table and give each one the next ID.
   - [ ] Check creepage/clearance for CAN1 and CAN2.
 - **Status:** Open (confirmed)
 
+## To be reviewed
+
+Issues found in design reviews and not yet confirmed. Review each one; move it to **Confirmed** or drop it.
+
 ### HW-003 — Too few test pads in the USB block
 
 - **Board:** Rev B
@@ -63,19 +81,6 @@ Add new issues at the end of the table and give each one the next ID.
 - **Fix for next revision:**
   - [ ] Add test pads for USB3300 RESET, 24 MHz clock, 60 MHz ULPI CLKOUT, PHY supplies and VBUS.
 - **Status:** Open (reported)
-
-### HW-004 — Two 24 MHz source options on USB3300 XI
-
-- **Board:** Rev B
-- **Found:** 2026-11-27, Rev B pre-order review
-- **Source:** Review
-- **Not a defect:** Bogdan confirmed on 2026-11-28 that having both crystal Q1 and oscillator X1 (through R5) on USB3300 XI is a deliberate development option. Only one is fitted at a time.
-- **Rev B build:** Oscillator X1 fitted, crystal Q1 not fitted. C5/C9 fitted as 33 pF (decision 2026-11-27).
-- **Next revision:**
-  - [ ] Once one source is confirmed working on Rev B, keep that one and remove the other footprint.
-  - [ ] Give R5 a value, or remove it if the oscillator is dropped.
-  - [ ] Make the schematic and BOM agree on C5/C9 (schematic 27 pF, BOM 33 pF) if the crystal is kept.
-- **Status:** Design option (decision pending Rev B bring-up)
 
 ### HW-005 — No USB ESD protection
 
@@ -138,6 +143,23 @@ Add new issues at the end of the table and give each one the next ID.
   - [ ] Before assembly: fit R5 = 0 Ω (or 22–33 Ω), Q3 = 8 MHz, and put the schematic values in the BOM.
   - [ ] If H725ZE is fitted, keep the firmware under 512 KB and select the right part in CubeMX.
 - **Status:** Open
+
+## Design options
+
+Intentional choices, not defects. Decide which option to keep for Rev C.
+
+### HW-004 — Two 24 MHz source options on USB3300 XI
+
+- **Board:** Rev B
+- **Found:** 2026-11-27, Rev B pre-order review
+- **Source:** Review
+- **Not a defect:** Bogdan confirmed on 2026-11-28 that having both crystal Q1 and oscillator X1 (through R5) on USB3300 XI is a deliberate development option. Only one is fitted at a time.
+- **Rev B build:** Oscillator X1 fitted, crystal Q1 not fitted. C5/C9 fitted as 33 pF (decision 2026-11-27).
+- **Next revision:**
+  - [ ] Once one source is confirmed working on Rev B, keep that one and remove the other footprint.
+  - [ ] Give R5 a value, or remove it if the oscillator is dropped.
+  - [ ] Make the schematic and BOM agree on C5/C9 (schematic 27 pF, BOM 33 pF) if the crystal is kept.
+- **Status:** Design option (decision pending Rev B bring-up)
 
 ### HW-010 — CAN termination always fitted
 
