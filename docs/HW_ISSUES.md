@@ -15,7 +15,7 @@ New issues get the next free ID and go under **To be reviewed** until confirmed.
 
 | ID | Rev found | Area | Title | Source | Status | Fix in |
 |----|-----------|------|-------|--------|--------|--------|
-| HW-001 | Rev B | MCU power / USB FS | VDD33USB (pin 91) and VDD50USB (pin 90) unconnected | Hardware | Open | Rev C |
+| HW-001 | Rev B | MCU power / USB FS | VDD33USB (pin 91) and VDD50USB (pin 90) unconnected | Review (design check) | Open | Rev C |
 | HW-002 | Rev B | CAN1 isolation | CAN1 isolation barrier bridged by planes and traces | Review, confirmed by designer | Open | Rev C |
 | HW-005 | Rev B | USB ESD / EMC | No USB ESD protection | Review, confirmed by designer | Open | Rev C |
 
@@ -45,7 +45,7 @@ Issues confirmed by Bogdan (on hardware or by design check). These will be fixed
 
 - **Board:** Rev B, STM32H735ZG (LQFP144)
 - **Found:** 2026-11-27
-- **Source:** Hardware / design check
+- **Source:** Review (design check; Rev B not yet built as of 2026-11-28)
 - **Problem:** MCU pins 91 (VDD33USB, TP31) and 90 (VDD50USB, TP30) are unconnected stubs with no net. VDD33USB powers the internal USB FS PHY, so PA11/PA12 (USB FS on the micro-USB connector) cannot work.
 - **Impact:** USB FS (the backup interface if USB HS through USB3300 fails) is dead.
 - **Workaround on Rev B:** Hand rework: wire TP31 (pin 91) and TP30 (pin 90) to +3V3. Pin 92, adjacent, is +3V3.
