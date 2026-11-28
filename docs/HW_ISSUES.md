@@ -3,7 +3,7 @@
 Problems found on built or reviewed boards, to be fixed in the next hardware revision.
 Add new issues at the end of the table and give each one the next ID.
 
-**Status values:** `Open` (fix not yet in the design), `Fixed in design` (corrected in schematic/layout, not yet built), `Verified` (fix confirmed on a built board), `Won't fix`.
+**Status values:** `Open` (fix not yet in the design), `Fixed in design` (corrected in schematic/layout, not yet built), `Verified` (fix confirmed on a built board), `Design option` (intentional, not a defect; decision pending), `Won't fix`.
 
 **Source values:** `Hardware` (seen on a real board), `Review` (found in a design review, not yet confirmed on hardware).
 
@@ -14,7 +14,7 @@ Add new issues at the end of the table and give each one the next ID.
 | HW-001 | Rev B | MCU power / USB FS | VDD33USB (pin 91) and VDD50USB (pin 90) unconnected | Hardware | Open | Rev C |
 | HW-002 | Rev B | CAN1 isolation | CAN1 isolation barrier bridged by planes and traces | Review, confirmed by designer | Open | Rev C |
 | HW-003 | Rev B | USB protection / test | No USB ESD protection, too few test pads | Review | Open | Rev C |
-| HW-004 | Rev B | USB3300 clock | Two 24 MHz sources (Q1 crystal and X1 oscillator) on PHY XI | Review | Open | Rev C |
+| HW-004 | Rev B | USB3300 clock | Two 24 MHz source options (Q1 crystal and X1 oscillator) on PHY XI | Review | Design option | Rev C |
 
 ## Details
 
@@ -57,15 +57,15 @@ Add new issues at the end of the table and give each one the next ID.
   - [ ] Add test pads for USB3300 RESET, 24 MHz clock, 60 MHz ULPI CLKOUT, PHY supplies and VBUS.
 - **Status:** Open (reported)
 
-### HW-004 — Two 24 MHz sources on USB3300 XI
+### HW-004 — Two 24 MHz source options on USB3300 XI
 
 - **Board:** Rev B
 - **Found:** 2026-11-27, Rev B pre-order review
 - **Source:** Review
-- **Problem:** Schematic and BOM place both crystal Q1 and oscillator X1 (through R5, no value) on USB3300 XI. Load capacitors C5/C9 are 27 pF in the schematic but 33 pF in the BOM.
-- **Workaround on Rev B:** Fit oscillator X1, do not fit crystal Q1. C5/C9 fitted as 33 pF (decision 2026-11-27).
-- **Fix for next revision:**
-  - [ ] Keep a single 24 MHz source on XI and remove the other footprint (or mark it clearly DNP).
-  - [ ] Give R5 a value, or remove it.
-  - [ ] Make the schematic and BOM agree on C5/C9.
-- **Status:** Open (reported)
+- **Not a defect:** Bogdan confirmed on 2026-11-28 that having both crystal Q1 and oscillator X1 (through R5) on USB3300 XI is a deliberate development option. Only one is fitted at a time.
+- **Rev B build:** Oscillator X1 fitted, crystal Q1 not fitted. C5/C9 fitted as 33 pF (decision 2026-11-27).
+- **Next revision:**
+  - [ ] Once one source is confirmed working on Rev B, keep that one and remove the other footprint.
+  - [ ] Give R5 a value, or remove it if the oscillator is dropped.
+  - [ ] Make the schematic and BOM agree on C5/C9 (schematic 27 pF, BOM 33 pF) if the crystal is kept.
+- **Status:** Design option (decision pending Rev B bring-up)
