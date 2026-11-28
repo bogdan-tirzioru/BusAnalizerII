@@ -17,13 +17,13 @@ New issues get the next free ID and go under **To be reviewed** until confirmed.
 |----|-----------|------|-------|--------|--------|--------|
 | HW-001 | Rev B | MCU power / USB FS | VDD33USB (pin 91) and VDD50USB (pin 90) unconnected | Hardware | Open | Rev C |
 | HW-002 | Rev B | CAN1 isolation | CAN1 isolation barrier bridged by planes and traces | Review, confirmed by designer | Open | Rev C |
+| HW-005 | Rev B | USB ESD / EMC | No USB ESD protection | Review, confirmed by designer | Open | Rev C |
 
 **To be reviewed**
 
 | ID | Rev found | Area | Title | Source | Status | Fix in |
 |----|-----------|------|-------|--------|--------|--------|
 | HW-003 | Rev B | USB test access | Too few test pads in the USB block | Review | Open | Rev C |
-| HW-005 | Rev B | USB ESD / EMC | No USB ESD protection | Review | Open | Rev C |
 | HW-006 | Rev B | MCU power / reset | PDR_ON (pin 142) left floating | Review | Open | Rev C |
 | HW-007 | Rev B | Power input | USB-C VBUS, micro-USB VBUS and SV1 +5V tied together with no isolation | Review | Open | Rev C |
 | HW-008 | Rev B | MCU power | VCAP_1 (pin 68) not tied to VCAP_2/VCAP_3 | Review | Open | Rev C |
@@ -67,6 +67,17 @@ Issues confirmed by Bogdan (on hardware or by design check). These will be fixed
   - [ ] Check creepage/clearance for CAN1 and CAN2.
 - **Status:** Open (confirmed)
 
+### HW-005 — No USB ESD protection
+
+- **Board:** Rev B
+- **Found:** 2026-11-27, Rev B pre-order review (split out of HW-003 on 2026-11-28)
+- **Source:** Review, confirmed by Bogdan on 2026-11-28
+- **Problem:** No ESD protection on the USB lines.
+- **Scope:** ESD and EMC were out of scope for Rev B (function and performance only). Planned for Rev C (Bogdan, 2026-11-28).
+- **Fix for next revision:**
+  - [ ] Add a low-capacitance USB ESD array at the connector(s).
+- **Status:** Open (planned for Rev C)
+
 ## To be reviewed
 
 Issues found in design reviews and not yet confirmed. Review each one; move it to **Confirmed** or drop it.
@@ -81,17 +92,6 @@ Issues found in design reviews and not yet confirmed. Review each one; move it t
 - **Fix for next revision:**
   - [ ] Add test pads for USB3300 RESET, 24 MHz clock, 60 MHz ULPI CLKOUT, PHY supplies and VBUS.
 - **Status:** Open (reported)
-
-### HW-005 — No USB ESD protection
-
-- **Board:** Rev B
-- **Found:** 2026-11-27, Rev B pre-order review (split out of HW-003 on 2026-11-28)
-- **Source:** Review
-- **Problem:** No ESD protection on the USB lines.
-- **Scope:** ESD and EMC were out of scope for Rev B (function and performance only). Planned for Rev C (Bogdan, 2026-11-28).
-- **Fix for next revision:**
-  - [ ] Add a low-capacitance USB ESD array at the connector(s).
-- **Status:** Open (planned for Rev C)
 
 ### HW-006 — PDR_ON (pin 142) left floating
 
