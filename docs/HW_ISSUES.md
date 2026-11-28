@@ -18,6 +18,11 @@ Add new issues at the end of the table and give each one the next ID.
 | HW-003 | Rev B | USB test access | Too few test pads in the USB block | Review | Open | Rev C |
 | HW-005 | Rev B | USB ESD / EMC | No USB ESD protection | Review | Open | Rev C |
 | HW-004 | Rev B | USB3300 clock | Two 24 MHz source options (Q1 crystal and X1 oscillator) on PHY XI | Review | Design option | Rev C |
+| HW-006 | Rev B | MCU power / reset | PDR_ON (pin 142) left floating | Review | Open | Rev C |
+| HW-007 | Rev B | Power input | USB-C VBUS, micro-USB VBUS and SV1 +5V tied together with no isolation | Review | Open | Rev C |
+| HW-008 | Rev B | MCU power | VCAP_1 (pin 68) not tied to VCAP_2/VCAP_3 | Review | Open | Rev C |
+| HW-009 | Rev B | BOM | BOM values missing or mismatched (R5, Q3, Res2 lines, IC1 order code) | Review | Open | Rev B build |
+| HW-010 | Rev B | CAN | 124 Ω split termination always fitted on both channels | Review | Design option | Rev C |
 
 ## Details
 
@@ -82,3 +87,65 @@ Add new issues at the end of the table and give each one the next ID.
 - **Fix for next revision:**
   - [ ] Add a low-capacitance USB ESD array at the connector(s).
 - **Status:** Open (planned for Rev C)
+
+### HW-006 — PDR_ON (pin 142) left floating
+
+- **Board:** Rev B, STM32H735ZG (LQFP144)
+- **Found:** 2026-11-28, Rev B functional review (netlist from busanaliz2.PcbDoc)
+- **Source:** Review
+- **Problem:** Pin 142 (PDR_ON) has no net. AN5419 Table 2 allows only VDD (POR/PDR supervisor on) or VSS (supervisor off). Floating is not a valid state.
+- **Impact:** The internal power-on/brown-out reset may be off or flip with noise. Expect unreliable start-up or no start.
+- **Workaround on Rev B:** Solder-bridge pin 142 to pin 143 (VDDLDO_3, +3V3), which is the adjacent pin. Do this before first power-up.
+- **Fix for next revision:**
+  - [ ] Connect PDR_ON to +3V3.
+- **Status:** Open
+
+### HW-007 — Three +5V sources tied together
+
+- **Board:** Rev B
+- **Found:** 2026-11-28, Rev B functional review
+- **Source:** Review
+- **Problem:** USB-C VBUS (J1, via L1), micro-USB VBUS (USB1, via L2) and SV1 pin 1 all connect straight to +5V with no diode or switch.
+- **Impact:** With two cables plugged in, two hosts' VBUS are shorted together, and current can back-feed into a PC port. The board itself works with either source alone.
+- **Workaround on Rev B:** Use one power source at a time. If the FS backup port and the HS port must be tested together, lift L2 so the micro-USB port does not supply power.
+- **Fix for next revision:**
+  - [ ] Add an ideal-diode / power mux (or Schottky diodes) per input.
+- **Status:** Open
+
+### HW-008 — VCAP_1 not tied to the other VCAP pins
+
+- **Board:** Rev B
+- **Found:** 2026-11-28, Rev B functional review
+- **Source:** Review
+- **Problem:** VCAP_1 (pin 68) has its own net with C36 2.2 µF. VCAP_2 (103) and VCAP_3 (140) are tied together with C15 2.2 µF. AN5419 (LDO mode) says the VCAP pins must be connected together, with 2.2 µF ESR < 100 mΩ on the first two.
+- **Impact:** Probably works, since every pin is decoupled, but it is outside ST's recommendation and core-supply ripple under load is not guaranteed.
+- **Workaround on Rev B:** None needed for bring-up. If core instability appears at high clock, add a wire from C36 to C15.
+- **Fix for next revision:**
+  - [ ] Join all VCAP pins into one net.
+- **Status:** Open
+
+### HW-009 — BOM values missing or mismatched
+
+- **Board:** Rev B
+- **Found:** 2026-11-28, Rev B functional review (BusAnalizerBOM.xlsx vs schematic)
+- **Source:** Review
+- **Problem:**
+  - R5 (X1 oscillator to USB3300 XI) has no value. If it is not fitted, the USB3300 has no clock.
+  - Q3 (HSE crystal, ABM3B) has no frequency. Firmware assumes 8 MHz (HSE_VALUE, PLLM=1/PLLN=66).
+  - R17/R19, R28/R29, R30/R31/R38/R39, R32–R35, R36/R37 show only "Res2" in the BOM. The values (100 Ω, 3.3 kΩ, 62 Ω, 0.1 Ω, 470 kΩ) are only in the schematic.
+  - IC1 is STM32H735ZGT6 in the schematic, but the supplier part is 511-STM32H725ZET6 (512 KB flash instead of 1 MB, no crypto). The linker script assumes 1024 KB.
+- **Fix:**
+  - [ ] Before assembly: fit R5 = 0 Ω (or 22–33 Ω), Q3 = 8 MHz, and put the schematic values in the BOM.
+  - [ ] If H725ZE is fitted, keep the firmware under 512 KB and select the right part in CubeMX.
+- **Status:** Open
+
+### HW-010 — CAN termination always fitted
+
+- **Board:** Rev B
+- **Found:** 2026-11-28, Rev B functional review
+- **Source:** Review
+- **Not a bug on a bench:** Both channels have a fixed 62 Ω + 62 Ω split termination (R30/R38 + C42, R31/R39 + C44). On a bus that already has two terminators, the analyzer adds a third (about 40 Ω total), which is below the 45 Ω ISO 11898-2 load.
+- **Workaround on Rev B:** Unfit R30/R38 (CAN2) or R31/R39 (CAN1) when sniffing a terminated bus.
+- **Next revision:**
+  - [ ] Make termination switchable (jumper or MCU-controlled switch).
+- **Status:** Design option
