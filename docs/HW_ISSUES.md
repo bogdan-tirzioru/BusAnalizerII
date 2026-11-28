@@ -35,6 +35,7 @@ New issues get the next free ID and go under **To be reviewed** until confirmed.
 |----|-----------|------|-------|--------|--------|--------|
 | HW-004 | Rev B | USB3300 clock | Two 24 MHz source options (Q1 crystal and X1 oscillator) on PHY XI | Review | Design option | Rev C |
 | HW-010 | Rev B | CAN | 124 Ω split termination always fitted on both channels | Review | Design option | Rev C |
+| HW-011 | Rev B | USB HS / MCU package | ULPI DIR/NXT on analog-only PC2_C/PC3_C pads (LQFP144) | Review (datasheet) | Open | Rev C |
 
 ## Confirmed
 
@@ -171,3 +172,15 @@ Intentional choices, not defects. Decide which option to keep for Rev C.
 - **Next revision:**
   - [ ] Make termination switchable (jumper or MCU-controlled switch).
 - **Status:** Design option
+
+### HW-011 — ULPI DIR/NXT on analog-only PC2_C/PC3_C pads
+
+- **Board:** Rev B, STM32H735ZGT6 (LQFP144)
+- **Found:** 2026-11-28, Rev B functional review (checked against DS13312 Rev 2 and RM0468 Rev 2)
+- **Source:** Review (datasheet)
+- **Problem:** On LQFP144, ULPI DIR (pin 30) and NXT (pin 31) can only go to PC2_C/PC3_C. DS13312 lists these pins as type "ANA: Analog-only Input" with no alternate functions; OTG_HS_ULPI_DIR/NXT are listed only on the digital PC2/PC3 pads, which exist only on BGA packages. RM0468 §11 (Figure 77, "Analog inputs connected to ADC inputs") describes the Pxy_C to Pxy switch as a path for ADC analog inputs. ST gives no ULPI timing through the switch; for FMC it states "Using PC2_C I/O adds 4.5 ns" and, in another case, "adds 16.5 ns". The ULPI budget is about 6.2 ns (16.67 ns period, USB3300 output delay 5.0 ns max, MCU tSC 5.5 ns min).
+- **Impact:** USB HS through the USB3300 runs outside ST's specification. It may work on some parts or at room temperature, and may not work at all. This may also explain why USB HS was never confirmed on earlier boards.
+- **Workaround on Rev B:** Try HS, but treat USB FS (after the HW-001 rework) as the realistic interface.
+- **Fix for next revision:**
+  - [ ] Choose an MCU/package where ULPI DIR and NXT land on digital pads, or drop ULPI HS.
+- **Status:** Open
