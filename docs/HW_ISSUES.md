@@ -28,6 +28,9 @@ New issues get the next free ID and go under **To be reviewed** until confirmed.
 | HW-007 | Rev B | Power input | USB-C VBUS, micro-USB VBUS and SV1 +5V tied together with no isolation | Review | Open | Rev C |
 | HW-008 | Rev B | MCU power | VCAP_1 (pin 68) not tied to VCAP_2/VCAP_3 | Review | Open | Rev C |
 | HW-009 | Rev B | BOM | BOM values missing or mismatched (R5, Q3, Res2 lines, IC1 order code) | Review | Open | Rev B build |
+| HW-012 | Rev B | USB VBUS sense | USB3300 VBUS sense taken from shared +5V; FS port has no VBUS sense | Review (pin audit) | Open | Rev C |
+| HW-013 | Rev B | USB3300 power | VDDA1.8 (IC2 pin 29) missing 0.1 µF in parallel with 4.7 µF | Review (pin audit) | Open | Rev C |
+| HW-014 | Rev B | CAN2 transceiver | U2 must be a TJA1044 variant with VIO on pin 5; ordered code unverified | Review (pin audit) | Open | Rev B build |
 
 **Design options**
 
@@ -143,6 +146,42 @@ Issues found in design reviews and not yet confirmed. Review each one; move it t
 - **Fix:**
   - [ ] Before assembly: fit R5 = 0 Ω (or 22–33 Ω), Q3 = 8 MHz, and put the schematic values in the BOM.
   - [ ] If H725ZE is fitted, keep the firmware under 512 KB and select the right part in CubeMX.
+- **Status:** Open
+
+### HW-012 — USB VBUS sense not taken from the port
+
+- **Board:** Rev B
+- **Found:** 2026-11-29, pin-by-pin audit (`docs/PIN_AUDIT.md`)
+- **Source:** Review
+- **Problem:** USB3300 VBUS (IC2 pin 4) is fed through R14 10 kΩ from the common +5V rail, not from the USB-C VBUS (net USB_VBUS, J1 side of L1). +5V is also fed by the micro-USB port and SV1 (HW-007). The USB FS port has no VBUS sense at all (PA9 unconnected).
+- **Impact:** When the board is powered from micro-USB or SV1, the PHY reports VBUS present even when no HS host is connected. A device that connects its D+ pull-up to an unpowered host back-drives that host, which USB 2.0 forbids. Firmware has VBUS sensing disabled, so it cannot tell a cable is unplugged.
+- **Workaround on Rev B:** Power from the port being tested. Do not leave the HS cable plugged into an unpowered host.
+- **Fix for next revision:**
+  - [ ] Take R14 from USB_VBUS (J1 side of L1).
+  - [ ] Add a divider from the micro-USB VBUS to PA9 (OTG_FS_VBUS) and enable VBUS sensing for FS.
+- **Status:** Open
+
+### HW-013 — USB3300 VDDA1.8 missing 0.1 µF
+
+- **Board:** Rev B
+- **Found:** 2026-11-29, pin-by-pin audit
+- **Source:** Review (USB3300 datasheet DS00001783C, pin 29)
+- **Problem:** VDDA1.8 (IC2 pin 29) has only C6 4.7 µF. The datasheet asks for a 0.1 µF capacitor near the pin in parallel with the 4.7 µF.
+- **Impact:** Probably small. It may add noise on the analog 1.8 V rail of the PHY.
+- **Workaround on Rev B:** Solder a 0402 100 nF across C6 if HS signal quality is poor.
+- **Fix for next revision:**
+  - [ ] Add 100 nF at pin 29.
+- **Status:** Open
+
+### HW-014 — TJA1044 variant must have a VIO pin
+
+- **Board:** Rev B
+- **Found:** 2026-11-29, pin-by-pin audit
+- **Source:** Review (BOM)
+- **Problem:** U2 is wired with VCC (pin 3) = +5V and pin 5 = +3V3 (VIO in the schematic). Only the VIO variants of the TJA1044 (for example TJA1044GT) use pin 5 as VIO. On the plain TJA1044T, pin 5 is not connected and TXD/RXD are referenced to the 5 V supply. The BOM orders 771-TJA1044DT0Z, which was not checked against NXP's variant list.
+- **Impact:** With a non-VIO part, RXD swings to 5 V (PF6 is 5 V tolerant, so it survives) and the 3.3 V TXD high level from PF7 may be below the transceiver's input threshold. CAN2 could fail to transmit.
+- **Fix:**
+  - [ ] Before assembly, confirm the ordered part has VIO on pin 5. If not, order a TJA1044GT (or another VIO variant).
 - **Status:** Open
 
 ## Design options
