@@ -1,0 +1,225 @@
+# BusAnalyzer II — Hardware Issues Log
+
+Problems found on built or reviewed boards, to be fixed in the next hardware revision.
+New issues get the next free ID and go under **To be reviewed** until confirmed. Move an issue to **Confirmed** once Bogdan confirms it; IDs never change.
+
+**Revision scope:** Rev B covers function and performance only; ESD protection and EMC were out of scope for it. A Rev C, if built, will add ESD and EMC and fix the hardware bugs logged here (Bogdan, 2026-11-28).
+
+**Status values:** `Open` (fix not yet in the design), `Fixed in design` (corrected in schematic/layout, not yet built), `Verified` (fix confirmed on a built board), `Design option` (intentional, not a defect; decision pending), `Won't fix`.
+
+**Source values:** `Hardware` (seen on a real board), `Review` (found in a design review, not yet confirmed on hardware).
+
+## Summary
+
+**Confirmed**
+
+| ID | Rev found | Area | Title | Source | Status | Fix in |
+|----|-----------|------|-------|--------|--------|--------|
+| HW-001 | Rev B | MCU power / USB FS | VDD33USB (pin 91) and VDD50USB (pin 90) unconnected | Review (design check) | Open | Rev C |
+| HW-002 | Rev B | CAN1 isolation | CAN1 isolation barrier bridged by planes and traces | Review, confirmed by designer | Open | Rev C |
+| HW-005 | Rev B | USB ESD / EMC | No USB ESD protection | Review, confirmed by designer | Open | Rev C |
+
+**To be reviewed**
+
+| ID | Rev found | Area | Title | Source | Status | Fix in |
+|----|-----------|------|-------|--------|--------|--------|
+| HW-003 | Rev B | USB test access | Too few test pads in the USB block | Review | Open | Rev C |
+| HW-006 | Rev B | MCU power / reset | PDR_ON (pin 142) left floating | Review | Open | Rev C |
+| HW-007 | Rev B | Power input | USB-C VBUS, micro-USB VBUS and SV1 +5V tied together with no isolation | Review | Open | Rev C |
+| HW-008 | Rev B | MCU power | VCAP_1 (pin 68) not tied to VCAP_2/VCAP_3 | Review | Open | Rev C |
+| HW-009 | Rev B | BOM | BOM values missing or mismatched (R5, Q3, Res2 lines, IC1 order code) | Review | Open | Rev B build |
+| HW-012 | Rev B | USB VBUS sense | USB3300 VBUS sense taken from shared +5V; FS port has no VBUS sense | Review (pin audit) | Open | Rev C |
+| HW-013 | Rev B | USB3300 power | VDDA1.8 (IC2 pin 29) missing 0.1 µF in parallel with 4.7 µF | Review (pin audit) | Open | Rev C |
+| HW-014 | Rev B | CAN2 transceiver | U2 must be a TJA1044 variant with VIO on pin 5; ordered code unverified | Review (pin audit) | Open | Rev B build |
+
+**Design options**
+
+| ID | Rev found | Area | Title | Source | Status | Fix in |
+|----|-----------|------|-------|--------|--------|--------|
+| HW-004 | Rev B | USB3300 clock | Two 24 MHz source options (Q1 crystal and X1 oscillator) on PHY XI | Review | Design option | Rev C |
+| HW-010 | Rev B | CAN | 124 Ω split termination always fitted on both channels | Review | Design option | Rev C |
+| HW-011 | Rev B | USB HS / MCU package | ULPI DIR/NXT on analog-only PC2_C/PC3_C pads (LQFP144) | Review (datasheet) | Open | Rev C |
+
+## Confirmed
+
+Issues confirmed by Bogdan (on hardware or by design check). These will be fixed in Rev C.
+
+### HW-001 — VDD33USB (pin 91) and VDD50USB (pin 90) unconnected
+
+- **Board:** Rev B, STM32H735ZG (LQFP144)
+- **Found:** 2026-11-27
+- **Source:** Review (design check; Rev B not yet built as of 2026-11-28)
+- **Problem:** MCU pins 91 (VDD33USB, TP31) and 90 (VDD50USB, TP30) are unconnected stubs with no net. VDD33USB powers the internal USB FS PHY, so PA11/PA12 (USB FS on the micro-USB connector) cannot work.
+- **Impact:** USB FS (the backup interface if USB HS through USB3300 fails) is dead.
+- **Workaround on Rev B:** Hand rework: wire TP31 (pin 91) and TP30 (pin 90) to +3V3. Pin 92, adjacent, is +3V3.
+- **Fix for next revision:**
+  - [ ] Connect pin 91 (VDD33USB) to +3V3, with 100 nF + 1 µF decoupling placed at the pin.
+  - [ ] Tie pin 90 (VDD50USB) to pin 91 (internal USB regulator bypassed).
+  - [ ] Never connect pin 90 to +5V or VBUS.
+- **Status:** Open
+
+### HW-002 — CAN1 isolation barrier bridged
+
+- **Board:** Rev B
+- **Found:** 2026-11-27, Rev B pre-order review. Confirmed by Bogdan on 2026-11-28 as a real design issue.
+- **Source:** Review, confirmed by designer
+- **Problem:** The inner layers (L2 DGND and L3 +3V3 planes) extend across the CAN1 isolated area, and logic traces cross over it, bridging the ADM3055E isolation barrier.
+- **Impact:** CAN1 is not galvanically isolated; creepage/clearance not met.
+- **Fix for next revision:**
+  - [ ] Remove all inner-layer copper (L2 and L3 planes) across the CAN1 isolation barrier, keeping the full gap under the ADM3055E.
+  - [ ] Reroute any logic traces out of the isolated area.
+  - [ ] Check creepage/clearance for CAN1 and CAN2.
+- **Status:** Open (confirmed)
+
+### HW-005 — No USB ESD protection
+
+- **Board:** Rev B
+- **Found:** 2026-11-27, Rev B pre-order review (split out of HW-003 on 2026-11-28)
+- **Source:** Review, confirmed by Bogdan on 2026-11-28
+- **Problem:** No ESD protection on the USB lines.
+- **Scope:** ESD and EMC were out of scope for Rev B (function and performance only). Planned for Rev C (Bogdan, 2026-11-28).
+- **Fix for next revision:**
+  - [ ] Add a low-capacitance USB ESD array at the connector(s).
+- **Status:** Open (planned for Rev C)
+
+## To be reviewed
+
+Issues found in design reviews and not yet confirmed. Review each one; move it to **Confirmed** or drop it.
+
+### HW-003 — Too few test pads in the USB block
+
+- **Board:** Rev B
+- **Found:** 2026-11-27, Rev B pre-order review (not confirmed on hardware)
+- **Source:** Review
+- **Problem:** Only one test pad in the USB block.
+- **Impact:** Bring-up and debugging of the USB3300 is harder.
+- **Fix for next revision:**
+  - [ ] Add test pads for USB3300 RESET, 24 MHz clock, 60 MHz ULPI CLKOUT, PHY supplies and VBUS.
+- **Status:** Open (reported)
+
+### HW-006 — PDR_ON (pin 142) left floating
+
+- **Board:** Rev B, STM32H735ZG (LQFP144)
+- **Found:** 2026-11-28, Rev B functional review (netlist from busanaliz2.PcbDoc)
+- **Source:** Review
+- **Problem:** Pin 142 (PDR_ON) has no net. AN5419 Table 2 allows only VDD (POR/PDR supervisor on) or VSS (supervisor off). Floating is not a valid state.
+- **Impact:** The internal power-on/brown-out reset may be off or flip with noise. Expect unreliable start-up or no start.
+- **Workaround on Rev B:** Solder-bridge pin 142 to pin 143 (VDDLDO_3, +3V3), which is the adjacent pin. Do this before first power-up.
+- **Fix for next revision:**
+  - [ ] Connect PDR_ON to +3V3.
+- **Status:** Open
+
+### HW-007 — Three +5V sources tied together
+
+- **Board:** Rev B
+- **Found:** 2026-11-28, Rev B functional review
+- **Source:** Review
+- **Problem:** USB-C VBUS (J1, via L1), micro-USB VBUS (USB1, via L2) and SV1 pin 1 all connect straight to +5V with no diode or switch.
+- **Impact:** With two cables plugged in, two hosts' VBUS are shorted together, and current can back-feed into a PC port. The board itself works with either source alone.
+- **Workaround on Rev B:** Use one power source at a time. If the FS backup port and the HS port must be tested together, lift L2 so the micro-USB port does not supply power.
+- **Fix for next revision:**
+  - [ ] Add an ideal-diode / power mux (or Schottky diodes) per input.
+- **Status:** Open
+
+### HW-008 — VCAP_1 not tied to the other VCAP pins
+
+- **Board:** Rev B
+- **Found:** 2026-11-28, Rev B functional review
+- **Source:** Review
+- **Problem:** VCAP_1 (pin 68) has its own net with C36 2.2 µF. VCAP_2 (103) and VCAP_3 (140) are tied together with C15 2.2 µF. AN5419 (LDO mode) says the VCAP pins must be connected together, with 2.2 µF ESR < 100 mΩ on the first two.
+- **Impact:** Probably works, since every pin is decoupled, but it is outside ST's recommendation and core-supply ripple under load is not guaranteed.
+- **Workaround on Rev B:** None needed for bring-up. If core instability appears at high clock, add a wire from C36 to C15.
+- **Fix for next revision:**
+  - [ ] Join all VCAP pins into one net.
+- **Status:** Open
+
+### HW-009 — BOM values missing or mismatched
+
+- **Board:** Rev B
+- **Found:** 2026-11-28, Rev B functional review (BusAnalizerBOM.xlsx vs schematic)
+- **Source:** Review
+- **Problem:**
+  - R5 (X1 oscillator to USB3300 XI) has no value. If it is not fitted, the USB3300 has no clock.
+  - Q3 (HSE crystal, ABM3B) has no frequency. Firmware assumes 8 MHz (HSE_VALUE, PLLM=1/PLLN=66).
+  - R17/R19, R28/R29, R30/R31/R38/R39, R32–R35, R36/R37 show only "Res2" in the BOM. The values (100 Ω, 3.3 kΩ, 62 Ω, 0.1 Ω, 470 kΩ) are only in the schematic.
+  - IC1 is STM32H735ZGT6 in the schematic, but the supplier part is 511-STM32H725ZET6 (512 KB flash instead of 1 MB, no crypto). The linker script assumes 1024 KB.
+- **Fix:**
+  - [ ] Before assembly: fit R5 = 0 Ω (or 22–33 Ω), Q3 = 8 MHz, and put the schematic values in the BOM.
+  - [ ] If H725ZE is fitted, keep the firmware under 512 KB and select the right part in CubeMX.
+- **Status:** Open
+
+### HW-012 — USB VBUS sense not taken from the port
+
+- **Board:** Rev B
+- **Found:** 2026-11-29, pin-by-pin audit (`docs/PIN_AUDIT.md`)
+- **Source:** Review
+- **Problem:** USB3300 VBUS (IC2 pin 4) is fed through R14 10 kΩ from the common +5V rail, not from the USB-C VBUS (net USB_VBUS, J1 side of L1). +5V is also fed by the micro-USB port and SV1 (HW-007). The USB FS port has no VBUS sense at all (PA9 unconnected).
+- **Impact:** When the board is powered from micro-USB or SV1, the PHY reports VBUS present even when no HS host is connected. A device that connects its D+ pull-up to an unpowered host back-drives that host, which USB 2.0 forbids. Firmware has VBUS sensing disabled, so it cannot tell a cable is unplugged.
+- **Workaround on Rev B:** Power from the port being tested. Do not leave the HS cable plugged into an unpowered host.
+- **Fix for next revision:**
+  - [ ] Take R14 from USB_VBUS (J1 side of L1).
+  - [ ] Add a divider from the micro-USB VBUS to PA9 (OTG_FS_VBUS) and enable VBUS sensing for FS.
+- **Status:** Open
+
+### HW-013 — USB3300 VDDA1.8 missing 0.1 µF
+
+- **Board:** Rev B
+- **Found:** 2026-11-29, pin-by-pin audit
+- **Source:** Review (USB3300 datasheet DS00001783C, pin 29)
+- **Problem:** VDDA1.8 (IC2 pin 29) has only C6 4.7 µF. The datasheet asks for a 0.1 µF capacitor near the pin in parallel with the 4.7 µF.
+- **Impact:** Probably small. It may add noise on the analog 1.8 V rail of the PHY.
+- **Workaround on Rev B:** Solder a 0402 100 nF across C6 if HS signal quality is poor.
+- **Fix for next revision:**
+  - [ ] Add 100 nF at pin 29.
+- **Status:** Open
+
+### HW-014 — TJA1044 variant must have a VIO pin
+
+- **Board:** Rev B
+- **Found:** 2026-11-29, pin-by-pin audit
+- **Source:** Review (BOM)
+- **Problem:** U2 is wired with VCC (pin 3) = +5V and pin 5 = +3V3 (VIO in the schematic). Only the VIO variants of the TJA1044 (for example TJA1044GT) use pin 5 as VIO. On the plain TJA1044T, pin 5 is not connected and TXD/RXD are referenced to the 5 V supply. The BOM orders 771-TJA1044DT0Z, which was not checked against NXP's variant list.
+- **Impact:** With a non-VIO part, RXD swings to 5 V (PF6 is 5 V tolerant, so it survives) and the 3.3 V TXD high level from PF7 may be below the transceiver's input threshold. CAN2 could fail to transmit.
+- **Fix:**
+  - [ ] Before assembly, confirm the ordered part has VIO on pin 5. If not, order a TJA1044GT (or another VIO variant).
+- **Status:** Open
+
+## Design options
+
+Intentional choices, not defects. Decide which option to keep for Rev C.
+
+### HW-004 — Two 24 MHz source options on USB3300 XI
+
+- **Board:** Rev B
+- **Found:** 2026-11-27, Rev B pre-order review
+- **Source:** Review
+- **Not a defect:** Bogdan confirmed on 2026-11-28 that having both crystal Q1 and oscillator X1 (through R5) on USB3300 XI is a deliberate development option. Only one is fitted at a time.
+- **Rev B build:** Oscillator X1 fitted, crystal Q1 not fitted. C5/C9 fitted as 33 pF (decision 2026-11-27).
+- **Next revision:**
+  - [ ] Once one source is confirmed working on Rev B, keep that one and remove the other footprint.
+  - [ ] Give R5 a value, or remove it if the oscillator is dropped.
+  - [ ] Make the schematic and BOM agree on C5/C9 (schematic 27 pF, BOM 33 pF) if the crystal is kept.
+- **Status:** Design option (decision pending Rev B bring-up)
+
+### HW-010 — CAN termination always fitted
+
+- **Board:** Rev B
+- **Found:** 2026-11-28, Rev B functional review
+- **Source:** Review
+- **Not a bug on a bench:** Both channels have a fixed 62 Ω + 62 Ω split termination (R30/R38 + C42, R31/R39 + C44). On a bus that already has two terminators, the analyzer adds a third (about 40 Ω total), which is below the 45 Ω ISO 11898-2 load.
+- **Workaround on Rev B:** Unfit R30/R38 (CAN2) or R31/R39 (CAN1) when sniffing a terminated bus.
+- **Next revision:**
+  - [ ] Make termination switchable (jumper or MCU-controlled switch).
+- **Status:** Design option
+
+### HW-011 — ULPI DIR/NXT on analog-only PC2_C/PC3_C pads
+
+- **Board:** Rev B, STM32H735ZGT6 (LQFP144)
+- **Found:** 2026-11-28, Rev B functional review (checked against DS13312 Rev 2 and RM0468 Rev 2)
+- **Source:** Review (datasheet)
+- **Problem:** On LQFP144, ULPI DIR (pin 30) and NXT (pin 31) can only go to PC2_C/PC3_C. DS13312 lists these pins as type "ANA: Analog-only Input" with no alternate functions; OTG_HS_ULPI_DIR/NXT are listed only on the digital PC2/PC3 pads, which exist only on BGA packages. RM0468 §11 (Figure 77, "Analog inputs connected to ADC inputs") describes the Pxy_C to Pxy switch as a path for ADC analog inputs. ST gives no ULPI timing through the switch; for FMC it states "Using PC2_C I/O adds 4.5 ns" and, in another case, "adds 16.5 ns". The ULPI budget is about 6.2 ns (16.67 ns period, USB3300 output delay 5.0 ns max, MCU tSC 5.5 ns min).
+- **Impact:** USB HS through the USB3300 runs outside ST's specification. It may work on some parts or at room temperature, and may not work at all. This may also explain why USB HS was never confirmed on earlier boards.
+- **Workaround on Rev B:** Try HS, but treat USB FS (after the HW-001 rework) as the realistic interface.
+- **Fix for next revision:**
+  - [ ] Choose an MCU/package where ULPI DIR and NXT land on digital pads, or drop ULPI HS.
+- **Status:** Open
