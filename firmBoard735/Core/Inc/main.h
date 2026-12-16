@@ -71,6 +71,36 @@ void Error_Handler(void);
 /* USER CODE BEGIN Private defines */
 
 /*
+ * Feature switches. 1 = block is initialised and run, 0 = skipped.
+ * Clock, GPIO, DMA and USART1 (console) are always on.
+ * Rev B bring-up: all off, so only the console runs; the 1 s stats line
+ * in the main loop is the heartbeat (counters stay 0).
+ * Each can be overridden from the compiler command line, e.g. -DBA2_ENABLE_CAN=1.
+ * HyperRAM capture runs only when both CAN and HYPERRAM are 1.
+ */
+#ifndef BA2_ENABLE_CAN
+#define BA2_ENABLE_CAN       0  /* FDCAN1/3 init, CAN sniffer            */
+#endif
+#ifndef BA2_ENABLE_SD
+#define BA2_ENABLE_SD        0  /* SDMMC1, FatFs and their tests         */
+#endif
+#ifndef BA2_ENABLE_HYPERRAM
+#define BA2_ENABLE_HYPERRAM  0  /* OCTOSPI1 HyperRAM and its tests       */
+#endif
+#ifndef BA2_ENABLE_RTC
+#define BA2_ENABLE_RTC       0  /* RTC init and RTC test                 */
+#endif
+#ifndef BA2_CLOCK_FROM_HSI
+#define BA2_CLOCK_FROM_HSI   0  /* 1: PLL1 from HSI instead of HSE (Q3)  */
+#endif
+#ifndef BA2_ENABLE_LSE
+#define BA2_ENABLE_LSE       1  /* 0: do not start the 32 kHz crystal Q2  */
+#endif
+#ifndef BA2_ENABLE_USB
+#define BA2_ENABLE_USB       0  /* USB HS device (USB3300 ULPI PHY)      */
+#endif
+
+/*
  * Protocol v0.1 self-test is kept in the project for regression testing,
  * but is intentionally disabled during normal boot.
  *
