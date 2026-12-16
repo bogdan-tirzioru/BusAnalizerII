@@ -32,6 +32,7 @@
 #include "hyperram_capture.h"
 #include "board_id.h"
 #include "rtc_test.h"
+#include "bringup.h"
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
@@ -96,7 +97,10 @@ int main(void)
 {
 
   /* USER CODE BEGIN 1 */
-
+#if BA2_BRINGUP_MINIMAL
+  /* Rev B bring-up: HSI + USART1 + LEDs only. Never returns. */
+  Bringup_Run();
+#endif
   /* USER CODE END 1 */
 
   /* MPU Configuration--------------------------------------------------------*/

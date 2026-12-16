@@ -71,6 +71,17 @@ void Error_Handler(void);
 /* USER CODE BEGIN Private defines */
 
 /*
+ * Rev B bring-up switch.
+ *   1: main() runs only Core/Src/bringup.c (HSI 64 MHz, USART1 PB14/PB15
+ *      at 115200 8N1, LEDs PE4/PE3). Nothing else is initialised.
+ *   0: normal firmware.
+ * Can also be set from the compiler command line (-DBA2_BRINGUP_MINIMAL=0).
+ */
+#ifndef BA2_BRINGUP_MINIMAL
+#define BA2_BRINGUP_MINIMAL 1
+#endif
+
+/*
  * Protocol v0.1 self-test is kept in the project for regression testing,
  * but is intentionally disabled during normal boot.
  *
