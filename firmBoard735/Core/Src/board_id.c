@@ -37,6 +37,14 @@ static const BoardID_Entry_t board_table[] =
         0x31343535,
         BOARD_ID_BUSANALYZER_H735_01,
         "BusAnalyzerII H735 #1"
+    },
+
+    {
+        0x002B0007,
+        0x31395113,
+        0x39393533,
+        BOARD_ID_BUSANALYZER_REVB_01,
+        "BusAnalyzerII Rev B #1"
     }
 };
 
