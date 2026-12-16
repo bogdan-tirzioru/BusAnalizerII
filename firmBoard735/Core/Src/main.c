@@ -32,7 +32,6 @@
 #include "hyperram_capture.h"
 #include "board_id.h"
 #include "rtc_test.h"
-#include "bringup.h"
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
@@ -97,10 +96,7 @@ int main(void)
 {
 
   /* USER CODE BEGIN 1 */
-#if BA2_BRINGUP_MINIMAL
-  /* Rev B bring-up: HSI + USART1 + LEDs only. Never returns. */
-  Bringup_Run();
-#endif
+
   /* USER CODE END 1 */
 
   /* MPU Configuration--------------------------------------------------------*/
@@ -132,13 +128,23 @@ int main(void)
   MX_GPIO_Init();
   MX_DMA_Init();
   MX_USART1_UART_Init();
+#if BA2_ENABLE_CAN
   MX_FDCAN1_Init();
   MX_FDCAN3_Init();
+#endif
+#if BA2_ENABLE_SD
   MX_SDMMC1_SD_Init();
   MX_FATFS_Init();
+#endif
+#if BA2_ENABLE_HYPERRAM
   MX_OCTOSPI1_Init();
+#endif
+#if BA2_ENABLE_RTC
   MX_RTC_Init();
+#endif
+#if BA2_ENABLE_USB
   MX_USB_DEVICE_Init();
+#endif
   /* USER CODE BEGIN 2 */
   Console_Init(&huart1);
   printf("\r\nBusAnalyzerII console ready\r\n");
@@ -147,18 +153,28 @@ int main(void)
   BoardID_Init();
   BoardID_Print(&huart1);
 
+#if BA2_ENABLE_RTC
   RTC_Test(&hrtc, &huart1);
+#endif
 
+#if BA2_ENABLE_HYPERRAM
   HyperRAM_Test_Memory();
 
   HyperRAM_Test_ConfigRegisters();
   HyperRAM_Test_BurstStress();
+#endif
 
+#if BA2_ENABLE_SD
   SD_Test_ReadOnly();
   FATFS_Test_ReadOnly();
   FATFS_Test_ReadWrite();
+#endif
+#if BA2_ENABLE_CAN
   CAN_Sniffer_Init();
+#endif
+#if BA2_ENABLE_CAN && BA2_ENABLE_HYPERRAM
   HyperRAM_Capture_Init();
+#endif
 
 
   /* USER CODE END 2 */
@@ -173,9 +189,13 @@ int main(void)
     /* USER CODE END WHILE */
 
     /* USER CODE BEGIN 3 */
+#if BA2_ENABLE_CAN
 	CAN_Sniffer_Process();
+#endif
 
+#if BA2_ENABLE_CAN && BA2_ENABLE_HYPERRAM
       HyperRAM_Capture_Process();
+#endif
 
 
       uint32_t now = HAL_GetTick();

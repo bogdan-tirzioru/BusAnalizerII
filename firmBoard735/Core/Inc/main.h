@@ -71,14 +71,27 @@ void Error_Handler(void);
 /* USER CODE BEGIN Private defines */
 
 /*
- * Rev B bring-up switch.
- *   1: main() runs only Core/Src/bringup.c (HSI 64 MHz, USART1 PB14/PB15
- *      at 115200 8N1, LEDs PE4/PE3). Nothing else is initialised.
- *   0: normal firmware.
- * Can also be set from the compiler command line (-DBA2_BRINGUP_MINIMAL=0).
+ * Feature switches. 1 = block is initialised and run, 0 = skipped.
+ * Clock, GPIO, DMA and USART1 (console) are always on.
+ * Rev B bring-up: all off, so only the console runs; the 1 s stats line
+ * in the main loop is the heartbeat (counters stay 0).
+ * Each can be overridden from the compiler command line, e.g. -DBA2_ENABLE_CAN=1.
+ * HyperRAM capture runs only when both CAN and HYPERRAM are 1.
  */
-#ifndef BA2_BRINGUP_MINIMAL
-#define BA2_BRINGUP_MINIMAL 1
+#ifndef BA2_ENABLE_CAN
+#define BA2_ENABLE_CAN       0  /* FDCAN1/3 init, CAN sniffer            */
+#endif
+#ifndef BA2_ENABLE_SD
+#define BA2_ENABLE_SD        0  /* SDMMC1, FatFs and their tests         */
+#endif
+#ifndef BA2_ENABLE_HYPERRAM
+#define BA2_ENABLE_HYPERRAM  0  /* OCTOSPI1 HyperRAM and its tests       */
+#endif
+#ifndef BA2_ENABLE_RTC
+#define BA2_ENABLE_RTC       0  /* RTC init and RTC test                 */
+#endif
+#ifndef BA2_ENABLE_USB
+#define BA2_ENABLE_USB       0  /* USB HS device (USB3300 ULPI PHY)      */
 #endif
 
 /*
