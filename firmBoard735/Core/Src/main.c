@@ -500,7 +500,7 @@ static void MX_OCTOSPI1_Init(void)
   hospi1.Init.ChipSelectBoundary = 0;
   hospi1.Init.DelayBlockBypass = HAL_OSPI_DELAY_BLOCK_USED;
   hospi1.Init.MaxTran = 0;
-  hospi1.Init.Refresh = 99;
+  hospi1.Init.Refresh = 79;
   if (HAL_OSPI_Init(&hospi1) != HAL_OK)
   {
     Error_Handler();
@@ -515,7 +515,7 @@ static void MX_OCTOSPI1_Init(void)
     Error_Handler();
   }
   sHyperBusCfg.RWRecoveryTime = 3;
-  sHyperBusCfg.AccessTime = 6;
+  sHyperBusCfg.AccessTime = 7;
   sHyperBusCfg.WriteZeroLatency = HAL_OSPI_LATENCY_ON_WRITE;
   sHyperBusCfg.LatencyMode = HAL_OSPI_FIXED_LATENCY;
   if (HAL_OSPI_HyperbusCfg(&hospi1, &sHyperBusCfg, HAL_OSPI_TIMEOUT_DEFAULT_VALUE) != HAL_OK)
