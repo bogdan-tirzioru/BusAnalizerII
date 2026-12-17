@@ -144,6 +144,13 @@ void HAL_PCD_MspInit(PCD_HandleTypeDef* pcdHandle)
     HAL_NVIC_SetPriority(OTG_HS_IRQn, 0, 0);
     HAL_NVIC_EnableIRQ(OTG_HS_IRQn);
   /* USER CODE BEGIN USB_OTG_HS_MspInit 1 */
+    /* CubeMX generates HIGH although the .ioc asks VERY_HIGH for ULPI.
+     * Raise all twelve ULPI pins to VERY_HIGH (OSPEEDR = 3). */
+    GPIOC->OSPEEDR |= (3U << (0U * 2U)) | (3U << (2U * 2U)) | (3U << (3U * 2U));
+    GPIOA->OSPEEDR |= (3U << (3U * 2U)) | (3U << (5U * 2U));
+    GPIOB->OSPEEDR |= (3U << (0U * 2U)) | (3U << (1U * 2U)) | (3U << (5U * 2U)) |
+                      (3U << (10U * 2U)) | (3U << (11U * 2U)) |
+                      (3U << (12U * 2U)) | (3U << (13U * 2U));
 
   /* USER CODE END USB_OTG_HS_MspInit 1 */
   }

@@ -108,7 +108,14 @@ int main(void)
   HAL_Init();
 
   /* USER CODE BEGIN Init */
-
+  /* LSEDRV is only taken while the LSE is off. The backup domain survives a
+   * reset, so if Q2 was left on but never became ready, stop it before
+   * SystemClock_Config() sets the drive level (High, set in CubeMX RCC). */
+  HAL_PWR_EnableBkUpAccess();
+  if (__HAL_RCC_GET_FLAG(RCC_FLAG_LSERDY) == 0U)
+  {
+    __HAL_RCC_LSE_CONFIG(RCC_LSE_OFF);
+  }
   /* USER CODE END Init */
 
   /* Configure the system clock */
@@ -257,7 +264,7 @@ void SystemClock_Config(void)
   /** Configure LSE Drive Capability
   */
   HAL_PWR_EnableBkUpAccess();
-  __HAL_RCC_LSEDRIVE_CONFIG(RCC_LSEDRIVE_LOW);
+  __HAL_RCC_LSEDRIVE_CONFIG(RCC_LSEDRIVE_HIGH);
 
   /** Initializes the RCC Oscillators according to the specified parameters
   * in the RCC_OscInitTypeDef structure.
@@ -335,7 +342,9 @@ static void MX_FDCAN1_Init(void)
 {
 
   /* USER CODE BEGIN FDCAN1_Init 0 */
-
+#if !(BA2_ENABLE_CAN && BA2_ENABLE_CAN_ISO)
+  return; /* feature switch off (main.h) */
+#endif
   /* USER CODE END FDCAN1_Init 0 */
 
   /* USER CODE BEGIN FDCAN1_Init 1 */
@@ -374,7 +383,8 @@ static void MX_FDCAN1_Init(void)
     Error_Handler();
   }
   /* USER CODE BEGIN FDCAN1_Init 2 */
-
+  /* ADM3055E STBY low = active (PD3 starts high = standby). */
+  HAL_GPIO_WritePin(FD1_STBM_GPIO_Port, FD1_STBM_Pin, GPIO_PIN_RESET);
   /* USER CODE END FDCAN1_Init 2 */
 
 }
@@ -388,7 +398,9 @@ static void MX_FDCAN3_Init(void)
 {
 
   /* USER CODE BEGIN FDCAN3_Init 0 */
-
+#if !(BA2_ENABLE_CAN)
+  return; /* feature switch off (main.h) */
+#endif
   /* USER CODE END FDCAN3_Init 0 */
 
   /* USER CODE BEGIN FDCAN3_Init 1 */
@@ -441,7 +453,9 @@ static void MX_OCTOSPI1_Init(void)
 {
 
   /* USER CODE BEGIN OCTOSPI1_Init 0 */
-
+#if !(BA2_ENABLE_HYPERRAM)
+  return; /* feature switch off (main.h) */
+#endif
   /* USER CODE END OCTOSPI1_Init 0 */
 
   OSPIM_CfgTypeDef sOspiManagerCfg = {0};
@@ -505,7 +519,9 @@ static void MX_RTC_Init(void)
 {
 
   /* USER CODE BEGIN RTC_Init 0 */
-
+#if !(BA2_ENABLE_RTC)
+  return; /* feature switch off (main.h) */
+#endif
   /* USER CODE END RTC_Init 0 */
 
   /* USER CODE BEGIN RTC_Init 1 */
@@ -541,7 +557,9 @@ static void MX_SDMMC1_SD_Init(void)
 {
 
   /* USER CODE BEGIN SDMMC1_Init 0 */
-
+#if !(BA2_ENABLE_SD)
+  return; /* feature switch off (main.h) */
+#endif
   /* USER CODE END SDMMC1_Init 0 */
 
   /* USER CODE BEGIN SDMMC1_Init 1 */
@@ -655,7 +673,7 @@ static void MX_GPIO_Init(void)
   HAL_GPIO_WritePin(FD2_STBM_GPIO_Port, FD2_STBM_Pin, GPIO_PIN_RESET);
 
   /*Configure GPIO pin Output Level */
-  HAL_GPIO_WritePin(GPIOD, USB_PH_RESET_Pin|USB_EN_OSC_Pin|FD1_STBM_Pin, GPIO_PIN_RESET);
+  HAL_GPIO_WritePin(GPIOD, USB_PH_RESET_Pin|USB_EN_OSC_Pin|FD1_STBM_Pin, GPIO_PIN_SET);
 
   /*Configure GPIO pins : LED1_Pin LED0_Pin */
   GPIO_InitStruct.Pin = LED1_Pin|LED0_Pin;
