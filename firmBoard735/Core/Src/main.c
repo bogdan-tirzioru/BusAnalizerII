@@ -108,13 +108,24 @@ int main(void)
   HAL_Init();
 
   /* USER CODE BEGIN Init */
-  /* LSEDRV is only taken while the LSE is off. The backup domain survives a
-   * reset, so if Q2 was left on but never became ready, stop it before
-   * SystemClock_Config() sets the drive level (High, set in CubeMX RCC). */
+  /* Start Q2 (LSE) here with HIGH drive: it only starts at LOW when touched
+   * (board #1, 2026-12-17). LSEDRV is only taken while the LSE is off, so
+   * once the LSE runs, the LOW written by the generated SystemClock_Config()
+   * is ignored. The backup domain survives a reset, so a running LSE is
+   * left alone. If it does not start in 5 s, SystemClock_Config() fails on
+   * the LSE as before. */
   HAL_PWR_EnableBkUpAccess();
   if (__HAL_RCC_GET_FLAG(RCC_FLAG_LSERDY) == 0U)
   {
+    uint32_t lse_tick;
+
     __HAL_RCC_LSE_CONFIG(RCC_LSE_OFF);
+    while (__HAL_RCC_GET_FLAG(RCC_FLAG_LSERDY) != 0U) {}
+    __HAL_RCC_LSEDRIVE_CONFIG(RCC_LSEDRIVE_HIGH);
+    __HAL_RCC_LSE_CONFIG(RCC_LSE_ON);
+    lse_tick = HAL_GetTick();
+    while ((__HAL_RCC_GET_FLAG(RCC_FLAG_LSERDY) == 0U) &&
+           ((HAL_GetTick() - lse_tick) < 5000U)) {}
   }
   /* USER CODE END Init */
 
@@ -264,7 +275,7 @@ void SystemClock_Config(void)
   /** Configure LSE Drive Capability
   */
   HAL_PWR_EnableBkUpAccess();
-  __HAL_RCC_LSEDRIVE_CONFIG(RCC_LSEDRIVE_HIGH);
+  __HAL_RCC_LSEDRIVE_CONFIG(RCC_LSEDRIVE_LOW);
 
   /** Initializes the RCC Oscillators according to the specified parameters
   * in the RCC_OscInitTypeDef structure.
@@ -673,7 +684,7 @@ static void MX_GPIO_Init(void)
   HAL_GPIO_WritePin(FD2_STBM_GPIO_Port, FD2_STBM_Pin, GPIO_PIN_RESET);
 
   /*Configure GPIO pin Output Level */
-  HAL_GPIO_WritePin(GPIOD, USB_PH_RESET_Pin|USB_EN_OSC_Pin|FD1_STBM_Pin, GPIO_PIN_SET);
+  HAL_GPIO_WritePin(GPIOD, USB_PH_RESET_Pin|USB_EN_OSC_Pin|FD1_STBM_Pin, GPIO_PIN_RESET);
 
   /*Configure GPIO pins : LED1_Pin LED0_Pin */
   GPIO_InitStruct.Pin = LED1_Pin|LED0_Pin;
@@ -697,6 +708,11 @@ static void MX_GPIO_Init(void)
   HAL_GPIO_Init(GPIOD, &GPIO_InitStruct);
 
   /* USER CODE BEGIN MX_GPIO_Init_2 */
+  /* Rev B start levels (CubeMX generates them low):
+   * PD8 USB_PH_RESET high = USB3300 held in reset until MX_USB_DEVICE_Init,
+   * PD9 USB_EN_OSC  high = X1 24 MHz oscillator on (R2 pull-up default),
+   * PD3 FD1_STBM    high = ADM3055E standby until MX_FDCAN1_Init. */
+  HAL_GPIO_WritePin(GPIOD, USB_PH_RESET_Pin|USB_EN_OSC_Pin|FD1_STBM_Pin, GPIO_PIN_SET);
 
   /* USER CODE END MX_GPIO_Init_2 */
 }
