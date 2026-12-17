@@ -108,7 +108,25 @@ int main(void)
   HAL_Init();
 
   /* USER CODE BEGIN Init */
+  /* Start Q2 (LSE) here with HIGH drive: it only starts at LOW when touched
+   * (board #1, 2026-12-17). LSEDRV is only taken while the LSE is off, so
+   * once the LSE runs, the LOW written by the generated SystemClock_Config()
+   * is ignored. The backup domain survives a reset, so a running LSE is
+   * left alone. If it does not start in 5 s, SystemClock_Config() fails on
+   * the LSE as before. */
+  HAL_PWR_EnableBkUpAccess();
+  if (__HAL_RCC_GET_FLAG(RCC_FLAG_LSERDY) == 0U)
+  {
+    uint32_t lse_tick;
 
+    __HAL_RCC_LSE_CONFIG(RCC_LSE_OFF);
+    while (__HAL_RCC_GET_FLAG(RCC_FLAG_LSERDY) != 0U) {}
+    __HAL_RCC_LSEDRIVE_CONFIG(RCC_LSEDRIVE_HIGH);
+    __HAL_RCC_LSE_CONFIG(RCC_LSE_ON);
+    lse_tick = HAL_GetTick();
+    while ((__HAL_RCC_GET_FLAG(RCC_FLAG_LSERDY) == 0U) &&
+           ((HAL_GetTick() - lse_tick) < 5000U)) {}
+  }
   /* USER CODE END Init */
 
   /* Configure the system clock */
@@ -128,23 +146,13 @@ int main(void)
   MX_GPIO_Init();
   MX_DMA_Init();
   MX_USART1_UART_Init();
-#if BA2_ENABLE_CAN
   MX_FDCAN1_Init();
   MX_FDCAN3_Init();
-#endif
-#if BA2_ENABLE_SD
   MX_SDMMC1_SD_Init();
   MX_FATFS_Init();
-#endif
-#if BA2_ENABLE_HYPERRAM
   MX_OCTOSPI1_Init();
-#endif
-#if BA2_ENABLE_RTC
   MX_RTC_Init();
-#endif
-#if BA2_ENABLE_USB
   MX_USB_DEVICE_Init();
-#endif
   /* USER CODE BEGIN 2 */
   Console_Init(&huart1);
   printf("\r\nBusAnalyzerII console ready\r\n");
@@ -267,34 +275,17 @@ void SystemClock_Config(void)
   /** Configure LSE Drive Capability
   */
   HAL_PWR_EnableBkUpAccess();
-  /* LSEDRV is only taken while the LSE is off. The backup domain survives a
-   * reset, so if Q2 was left on but never became ready, stop it first. */
-  if (__HAL_RCC_GET_FLAG(RCC_FLAG_LSERDY) == 0U)
-  {
-    __HAL_RCC_LSE_CONFIG(RCC_LSE_OFF);
-  }
-  __HAL_RCC_LSEDRIVE_CONFIG(BA2_LSE_DRIVE);
+  __HAL_RCC_LSEDRIVE_CONFIG(RCC_LSEDRIVE_LOW);
 
   /** Initializes the RCC Oscillators according to the specified parameters
   * in the RCC_OscInitTypeDef structure.
   */
-#if BA2_CLOCK_FROM_HSI
-  /* Debug option: PLL1 from HSI 64 MHz / 8 = 8 MHz, same as HSE path. */
-  RCC_OscInitStruct.OscillatorType = RCC_OSCILLATORTYPE_HSI|RCC_OSCILLATORTYPE_LSE;
-  RCC_OscInitStruct.HSIState = RCC_HSI_DIV1;
-  RCC_OscInitStruct.HSICalibrationValue = RCC_HSICALIBRATION_DEFAULT;
-  RCC_OscInitStruct.LSEState = BA2_ENABLE_LSE ? RCC_LSE_ON : RCC_LSE_OFF;
-  RCC_OscInitStruct.PLL.PLLState = RCC_PLL_ON;
-  RCC_OscInitStruct.PLL.PLLSource = RCC_PLLSOURCE_HSI;
-  RCC_OscInitStruct.PLL.PLLM = 8;
-#else
   RCC_OscInitStruct.OscillatorType = RCC_OSCILLATORTYPE_HSE|RCC_OSCILLATORTYPE_LSE;
   RCC_OscInitStruct.HSEState = RCC_HSE_ON;
-  RCC_OscInitStruct.LSEState = BA2_ENABLE_LSE ? RCC_LSE_ON : RCC_LSE_OFF;
+  RCC_OscInitStruct.LSEState = RCC_LSE_ON;
   RCC_OscInitStruct.PLL.PLLState = RCC_PLL_ON;
   RCC_OscInitStruct.PLL.PLLSource = RCC_PLLSOURCE_HSE;
   RCC_OscInitStruct.PLL.PLLM = 1;
-#endif
   RCC_OscInitStruct.PLL.PLLN = 66;
   RCC_OscInitStruct.PLL.PLLP = 1;
   RCC_OscInitStruct.PLL.PLLQ = 11;
@@ -324,7 +315,6 @@ void SystemClock_Config(void)
   {
     Error_Handler();
   }
-  __HAL_RCC_PLLCLKOUT_ENABLE(RCC_PLL1_DIVQ);
 }
 
 /**
@@ -338,15 +328,11 @@ void PeriphCommonClock_Config(void)
   /** Initializes the peripherals clock
   */
   PeriphClkInitStruct.PeriphClockSelection = RCC_PERIPHCLK_SDMMC|RCC_PERIPHCLK_FDCAN;
-#if BA2_CLOCK_FROM_HSI
-  PeriphClkInitStruct.PLL2.PLL2M = 8;   /* HSI 64 MHz / 8 = 8 MHz, as with HSE */
-#else
   PeriphClkInitStruct.PLL2.PLL2M = 1;
-#endif
-  PeriphClkInitStruct.PLL2.PLL2N = 24;
+  PeriphClkInitStruct.PLL2.PLL2N = 40;
   PeriphClkInitStruct.PLL2.PLL2P = 2;
-  PeriphClkInitStruct.PLL2.PLL2Q = 2;
-  PeriphClkInitStruct.PLL2.PLL2R = 2;
+  PeriphClkInitStruct.PLL2.PLL2Q = 4;
+  PeriphClkInitStruct.PLL2.PLL2R = 4;
   PeriphClkInitStruct.PLL2.PLL2RGE = RCC_PLL2VCIRANGE_3;
   PeriphClkInitStruct.PLL2.PLL2VCOSEL = RCC_PLL2VCOWIDE;
   PeriphClkInitStruct.PLL2.PLL2FRACN = 0;
@@ -367,7 +353,9 @@ static void MX_FDCAN1_Init(void)
 {
 
   /* USER CODE BEGIN FDCAN1_Init 0 */
-
+#if !(BA2_ENABLE_CAN && BA2_ENABLE_CAN_ISO)
+  return; /* feature switch off (main.h) */
+#endif
   /* USER CODE END FDCAN1_Init 0 */
 
   /* USER CODE BEGIN FDCAN1_Init 1 */
@@ -406,7 +394,8 @@ static void MX_FDCAN1_Init(void)
     Error_Handler();
   }
   /* USER CODE BEGIN FDCAN1_Init 2 */
-
+  /* ADM3055E STBY low = active (PD3 starts high = standby). */
+  HAL_GPIO_WritePin(FD1_STBM_GPIO_Port, FD1_STBM_Pin, GPIO_PIN_RESET);
   /* USER CODE END FDCAN1_Init 2 */
 
 }
@@ -420,7 +409,9 @@ static void MX_FDCAN3_Init(void)
 {
 
   /* USER CODE BEGIN FDCAN3_Init 0 */
-
+#if !(BA2_ENABLE_CAN)
+  return; /* feature switch off (main.h) */
+#endif
   /* USER CODE END FDCAN3_Init 0 */
 
   /* USER CODE BEGIN FDCAN3_Init 1 */
@@ -473,7 +464,9 @@ static void MX_OCTOSPI1_Init(void)
 {
 
   /* USER CODE BEGIN OCTOSPI1_Init 0 */
-
+#if !(BA2_ENABLE_HYPERRAM)
+  return; /* feature switch off (main.h) */
+#endif
   /* USER CODE END OCTOSPI1_Init 0 */
 
   OSPIM_CfgTypeDef sOspiManagerCfg = {0};
@@ -537,7 +530,9 @@ static void MX_RTC_Init(void)
 {
 
   /* USER CODE BEGIN RTC_Init 0 */
-
+#if !(BA2_ENABLE_RTC)
+  return; /* feature switch off (main.h) */
+#endif
   /* USER CODE END RTC_Init 0 */
 
   /* USER CODE BEGIN RTC_Init 1 */
@@ -573,7 +568,9 @@ static void MX_SDMMC1_SD_Init(void)
 {
 
   /* USER CODE BEGIN SDMMC1_Init 0 */
-
+#if !(BA2_ENABLE_SD)
+  return; /* feature switch off (main.h) */
+#endif
   /* USER CODE END SDMMC1_Init 0 */
 
   /* USER CODE BEGIN SDMMC1_Init 1 */
@@ -680,9 +677,6 @@ static void MX_GPIO_Init(void)
   __HAL_RCC_GPIOB_CLK_ENABLE();
   __HAL_RCC_GPIOD_CLK_ENABLE();
 
-  /* USB3300 RESET is active high; hold it until USB startup. */
-  HAL_GPIO_WritePin(USB_PHY_RESET_GPIO_Port, USB_PHY_RESET_Pin, GPIO_PIN_SET);
-
   /*Configure GPIO pin Output Level */
   HAL_GPIO_WritePin(GPIOE, LED1_Pin|LED0_Pin, GPIO_PIN_RESET);
 
@@ -690,7 +684,7 @@ static void MX_GPIO_Init(void)
   HAL_GPIO_WritePin(FD2_STBM_GPIO_Port, FD2_STBM_Pin, GPIO_PIN_RESET);
 
   /*Configure GPIO pin Output Level */
-  HAL_GPIO_WritePin(FD1_STBM_GPIO_Port, FD1_STBM_Pin, GPIO_PIN_RESET);
+  HAL_GPIO_WritePin(GPIOD, USB_PH_RESET_Pin|USB_EN_OSC_Pin|FD1_STBM_Pin, GPIO_PIN_RESET);
 
   /*Configure GPIO pins : LED1_Pin LED0_Pin */
   GPIO_InitStruct.Pin = LED1_Pin|LED0_Pin;
@@ -706,21 +700,19 @@ static void MX_GPIO_Init(void)
   GPIO_InitStruct.Speed = GPIO_SPEED_FREQ_LOW;
   HAL_GPIO_Init(FD2_STBM_GPIO_Port, &GPIO_InitStruct);
 
-  /*Configure GPIO pin : USB_PHY_RESET_Pin (PC7, MCU pin 94, via 33) */
-  GPIO_InitStruct.Pin = USB_PHY_RESET_Pin;
+  /*Configure GPIO pins : USB_PH_RESET_Pin USB_EN_OSC_Pin FD1_STBM_Pin */
+  GPIO_InitStruct.Pin = USB_PH_RESET_Pin|USB_EN_OSC_Pin|FD1_STBM_Pin;
   GPIO_InitStruct.Mode = GPIO_MODE_OUTPUT_PP;
   GPIO_InitStruct.Pull = GPIO_NOPULL;
   GPIO_InitStruct.Speed = GPIO_SPEED_FREQ_LOW;
-  HAL_GPIO_Init(USB_PHY_RESET_GPIO_Port, &GPIO_InitStruct);
-
-  /*Configure GPIO pin : FD1_STBM_Pin */
-  GPIO_InitStruct.Pin = FD1_STBM_Pin;
-  GPIO_InitStruct.Mode = GPIO_MODE_OUTPUT_PP;
-  GPIO_InitStruct.Pull = GPIO_NOPULL;
-  GPIO_InitStruct.Speed = GPIO_SPEED_FREQ_LOW;
-  HAL_GPIO_Init(FD1_STBM_GPIO_Port, &GPIO_InitStruct);
+  HAL_GPIO_Init(GPIOD, &GPIO_InitStruct);
 
   /* USER CODE BEGIN MX_GPIO_Init_2 */
+  /* Rev B start levels (CubeMX generates them low):
+   * PD8 USB_PH_RESET high = USB3300 held in reset until MX_USB_DEVICE_Init,
+   * PD9 USB_EN_OSC  high = X1 24 MHz oscillator on (R2 pull-up default),
+   * PD3 FD1_STBM    high = ADM3055E standby until MX_FDCAN1_Init. */
+  HAL_GPIO_WritePin(GPIOD, USB_PH_RESET_Pin|USB_EN_OSC_Pin|FD1_STBM_Pin, GPIO_PIN_SET);
 
   /* USER CODE END MX_GPIO_Init_2 */
 }
