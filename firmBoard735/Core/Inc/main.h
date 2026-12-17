@@ -73,8 +73,8 @@ void Error_Handler(void);
 /*
  * Feature switches. 1 = block is initialised and run, 0 = skipped.
  * Clock, GPIO, DMA and USART1 (console) are always on.
- * Rev B bring-up: all off, so only the console runs; the 1 s stats line
- * in the main loop is the heartbeat (counters stay 0).
+ * Rev B bring-up: HyperRAM on (IC3 fitted on board #1, 2026-12-17), the rest
+ * off. The 1 s stats line in the main loop is the heartbeat (counters stay 0).
  * Each can be overridden from the compiler command line, e.g. -DBA2_ENABLE_CAN=1.
  * HyperRAM capture runs only when both CAN and HYPERRAM are 1.
  */
@@ -85,7 +85,7 @@ void Error_Handler(void);
 #define BA2_ENABLE_SD        0  /* SDMMC1, FatFs and their tests         */
 #endif
 #ifndef BA2_ENABLE_HYPERRAM
-#define BA2_ENABLE_HYPERRAM  0  /* OCTOSPI1 HyperRAM and its tests       */
+#define BA2_ENABLE_HYPERRAM  1  /* OCTOSPI1 HyperRAM and its tests       */
 #endif
 #ifndef BA2_ENABLE_RTC
 #define BA2_ENABLE_RTC       0  /* RTC init and RTC test                 */
