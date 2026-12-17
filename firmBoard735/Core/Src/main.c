@@ -128,25 +128,13 @@ int main(void)
   MX_GPIO_Init();
   MX_DMA_Init();
   MX_USART1_UART_Init();
-#if BA2_ENABLE_CAN
-#if BA2_ENABLE_CAN_ISO
   MX_FDCAN1_Init();
-#endif
   MX_FDCAN3_Init();
-#endif
-#if BA2_ENABLE_SD
   MX_SDMMC1_SD_Init();
   MX_FATFS_Init();
-#endif
-#if BA2_ENABLE_HYPERRAM
   MX_OCTOSPI1_Init();
-#endif
-#if BA2_ENABLE_RTC
   MX_RTC_Init();
-#endif
-#if BA2_ENABLE_USB
   MX_USB_DEVICE_Init();
-#endif
   /* USER CODE BEGIN 2 */
   Console_Init(&huart1);
   printf("\r\nBusAnalyzerII console ready\r\n");
@@ -269,34 +257,17 @@ void SystemClock_Config(void)
   /** Configure LSE Drive Capability
   */
   HAL_PWR_EnableBkUpAccess();
-  /* LSEDRV is only taken while the LSE is off. The backup domain survives a
-   * reset, so if Q2 was left on but never became ready, stop it first. */
-  if (__HAL_RCC_GET_FLAG(RCC_FLAG_LSERDY) == 0U)
-  {
-    __HAL_RCC_LSE_CONFIG(RCC_LSE_OFF);
-  }
-  __HAL_RCC_LSEDRIVE_CONFIG(BA2_LSE_DRIVE);
+  __HAL_RCC_LSEDRIVE_CONFIG(RCC_LSEDRIVE_LOW);
 
   /** Initializes the RCC Oscillators according to the specified parameters
   * in the RCC_OscInitTypeDef structure.
   */
-#if BA2_CLOCK_FROM_HSI
-  /* Debug option: PLL1 from HSI 64 MHz / 8 = 8 MHz, same as HSE path. */
-  RCC_OscInitStruct.OscillatorType = RCC_OSCILLATORTYPE_HSI|RCC_OSCILLATORTYPE_LSE;
-  RCC_OscInitStruct.HSIState = RCC_HSI_DIV1;
-  RCC_OscInitStruct.HSICalibrationValue = RCC_HSICALIBRATION_DEFAULT;
-  RCC_OscInitStruct.LSEState = BA2_ENABLE_LSE ? RCC_LSE_ON : RCC_LSE_OFF;
-  RCC_OscInitStruct.PLL.PLLState = RCC_PLL_ON;
-  RCC_OscInitStruct.PLL.PLLSource = RCC_PLLSOURCE_HSI;
-  RCC_OscInitStruct.PLL.PLLM = 8;
-#else
   RCC_OscInitStruct.OscillatorType = RCC_OSCILLATORTYPE_HSE|RCC_OSCILLATORTYPE_LSE;
   RCC_OscInitStruct.HSEState = RCC_HSE_ON;
-  RCC_OscInitStruct.LSEState = BA2_ENABLE_LSE ? RCC_LSE_ON : RCC_LSE_OFF;
+  RCC_OscInitStruct.LSEState = RCC_LSE_ON;
   RCC_OscInitStruct.PLL.PLLState = RCC_PLL_ON;
   RCC_OscInitStruct.PLL.PLLSource = RCC_PLLSOURCE_HSE;
   RCC_OscInitStruct.PLL.PLLM = 1;
-#endif
   RCC_OscInitStruct.PLL.PLLN = 66;
   RCC_OscInitStruct.PLL.PLLP = 1;
   RCC_OscInitStruct.PLL.PLLQ = 11;
@@ -326,7 +297,6 @@ void SystemClock_Config(void)
   {
     Error_Handler();
   }
-  __HAL_RCC_PLLCLKOUT_ENABLE(RCC_PLL1_DIVQ);
 }
 
 /**
@@ -340,14 +310,7 @@ void PeriphCommonClock_Config(void)
   /** Initializes the peripherals clock
   */
   PeriphClkInitStruct.PeriphClockSelection = RCC_PERIPHCLK_SDMMC|RCC_PERIPHCLK_FDCAN;
-#if BA2_CLOCK_FROM_HSI
-  PeriphClkInitStruct.PLL2.PLL2M = 8;   /* HSI 64 MHz / 8 = 8 MHz, as with HSE */
-#else
   PeriphClkInitStruct.PLL2.PLL2M = 1;
-#endif
-  /* VCO 8 MHz * 40 = 320 MHz; Q and R / 4 = 80 MHz FDCAN and SDMMC kernel
-   * clock. 80 MHz, as on the BA1 generator, gives exact 500k/1M nominal and
-   * 2M/5M data bit rates (the old 96 MHz cannot make 5 Mbit/s). */
   PeriphClkInitStruct.PLL2.PLL2N = 40;
   PeriphClkInitStruct.PLL2.PLL2P = 2;
   PeriphClkInitStruct.PLL2.PLL2Q = 4;
@@ -685,9 +648,6 @@ static void MX_GPIO_Init(void)
   __HAL_RCC_GPIOB_CLK_ENABLE();
   __HAL_RCC_GPIOD_CLK_ENABLE();
 
-  /* USB3300 RESET is active high; hold it until USB startup. */
-  HAL_GPIO_WritePin(USB_PHY_RESET_GPIO_Port, USB_PHY_RESET_Pin, GPIO_PIN_SET);
-
   /*Configure GPIO pin Output Level */
   HAL_GPIO_WritePin(GPIOE, LED1_Pin|LED0_Pin, GPIO_PIN_RESET);
 
@@ -695,7 +655,7 @@ static void MX_GPIO_Init(void)
   HAL_GPIO_WritePin(FD2_STBM_GPIO_Port, FD2_STBM_Pin, GPIO_PIN_RESET);
 
   /*Configure GPIO pin Output Level */
-  HAL_GPIO_WritePin(FD1_STBM_GPIO_Port, FD1_STBM_Pin, GPIO_PIN_RESET);
+  HAL_GPIO_WritePin(GPIOD, USB_PH_RESET_Pin|USB_EN_OSC_Pin|FD1_STBM_Pin, GPIO_PIN_RESET);
 
   /*Configure GPIO pins : LED1_Pin LED0_Pin */
   GPIO_InitStruct.Pin = LED1_Pin|LED0_Pin;
@@ -711,19 +671,12 @@ static void MX_GPIO_Init(void)
   GPIO_InitStruct.Speed = GPIO_SPEED_FREQ_LOW;
   HAL_GPIO_Init(FD2_STBM_GPIO_Port, &GPIO_InitStruct);
 
-  /*Configure GPIO pin : USB_PHY_RESET_Pin (PC7, MCU pin 94, via 33) */
-  GPIO_InitStruct.Pin = USB_PHY_RESET_Pin;
+  /*Configure GPIO pins : USB_PH_RESET_Pin USB_EN_OSC_Pin FD1_STBM_Pin */
+  GPIO_InitStruct.Pin = USB_PH_RESET_Pin|USB_EN_OSC_Pin|FD1_STBM_Pin;
   GPIO_InitStruct.Mode = GPIO_MODE_OUTPUT_PP;
   GPIO_InitStruct.Pull = GPIO_NOPULL;
   GPIO_InitStruct.Speed = GPIO_SPEED_FREQ_LOW;
-  HAL_GPIO_Init(USB_PHY_RESET_GPIO_Port, &GPIO_InitStruct);
-
-  /*Configure GPIO pin : FD1_STBM_Pin */
-  GPIO_InitStruct.Pin = FD1_STBM_Pin;
-  GPIO_InitStruct.Mode = GPIO_MODE_OUTPUT_PP;
-  GPIO_InitStruct.Pull = GPIO_NOPULL;
-  GPIO_InitStruct.Speed = GPIO_SPEED_FREQ_LOW;
-  HAL_GPIO_Init(FD1_STBM_GPIO_Port, &GPIO_InitStruct);
+  HAL_GPIO_Init(GPIOD, &GPIO_InitStruct);
 
   /* USER CODE BEGIN MX_GPIO_Init_2 */
 

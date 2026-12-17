@@ -63,10 +63,12 @@ void Error_Handler(void);
 #define LED0_GPIO_Port GPIOE
 #define FD2_STBM_Pin GPIO_PIN_8
 #define FD2_STBM_GPIO_Port GPIOF
-#define FD1_STBM_Pin GPIO_PIN_10
-#define FD1_STBM_GPIO_Port GPIOA
-#define USB_PHY_RESET_Pin GPIO_PIN_7
-#define USB_PHY_RESET_GPIO_Port GPIOC
+#define USB_PH_RESET_Pin GPIO_PIN_8
+#define USB_PH_RESET_GPIO_Port GPIOD
+#define USB_EN_OSC_Pin GPIO_PIN_9
+#define USB_EN_OSC_GPIO_Port GPIOD
+#define FD1_STBM_Pin GPIO_PIN_3
+#define FD1_STBM_GPIO_Port GPIOD
 
 /* USER CODE BEGIN Private defines */
 
