@@ -96,6 +96,11 @@ void Error_Handler(void);
 #ifndef BA2_ENABLE_LSE
 #define BA2_ENABLE_LSE       1  /* 0: do not start the 32 kHz crystal Q2  */
 #endif
+#ifndef BA2_LSE_DRIVE
+/* Q2 drive: RCC_LSEDRIVE_LOW / _MEDIUMLOW / _MEDIUMHIGH / _HIGH.
+ * HIGH because Q2 only started when touched with LOW (board #1, 2026-12-17). */
+#define BA2_LSE_DRIVE        RCC_LSEDRIVE_HIGH
+#endif
 #ifndef BA2_ENABLE_USB
 #define BA2_ENABLE_USB       0  /* USB HS device (USB3300 ULPI PHY)      */
 #endif

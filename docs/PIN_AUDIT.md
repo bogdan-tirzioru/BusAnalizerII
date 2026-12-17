@@ -186,7 +186,7 @@ J2.1 = +3V3 (VTref), J2.3/5/9 = GND, J2.7 = key/NC. This matches the standard Co
 |---|---|---|---|---|---|
 | 25 | PH0-OSC_IN | NetC27_1 | Q3.1, C27 20 pF, R18 1 MΩ | HSE crystal, `HSE_VALUE` 8 MHz, PLLM 1 / PLLN 66 / PLLP 1 → 528 MHz, PLLQ 11 → 48 MHz, VOS0 | OK if Q3 = 8 MHz (HW-009) |
 | 26 | PH1-OSC_OUT | NetC28_1 | Q3.3, C28 20 pF, R18 | — | OK |
-| 10 | PC14-OSC32_IN | NetC17_2 | Q2, C17 10 pF | LSE on, drive LOW | OK |
+| 10 | PC14-OSC32_IN | NetC17_2 | Q2, C17 10 pF | LSE on, drive HIGH (BA2_LSE_DRIVE) | OK |
 | 11 | PC15-OSC32_OUT | NetC18_2 | Q2, C18 10 pF | — | OK |
 
 R18 (1 MΩ across the HSE crystal) is not needed with the H7 oscillator but does no harm. The C27/C28 and C17/C18 values against the crystals' load capacitance could not be checked because the BOM has no crystal part numbers.
