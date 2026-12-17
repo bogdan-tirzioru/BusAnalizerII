@@ -129,7 +129,9 @@ int main(void)
   MX_DMA_Init();
   MX_USART1_UART_Init();
 #if BA2_ENABLE_CAN
+#if BA2_ENABLE_CAN_ISO
   MX_FDCAN1_Init();
+#endif
   MX_FDCAN3_Init();
 #endif
 #if BA2_ENABLE_SD
@@ -343,10 +345,13 @@ void PeriphCommonClock_Config(void)
 #else
   PeriphClkInitStruct.PLL2.PLL2M = 1;
 #endif
-  PeriphClkInitStruct.PLL2.PLL2N = 24;
+  /* VCO 8 MHz * 40 = 320 MHz; Q and R / 4 = 80 MHz FDCAN and SDMMC kernel
+   * clock. 80 MHz, as on the BA1 generator, gives exact 500k/1M nominal and
+   * 2M/5M data bit rates (the old 96 MHz cannot make 5 Mbit/s). */
+  PeriphClkInitStruct.PLL2.PLL2N = 40;
   PeriphClkInitStruct.PLL2.PLL2P = 2;
-  PeriphClkInitStruct.PLL2.PLL2Q = 2;
-  PeriphClkInitStruct.PLL2.PLL2R = 2;
+  PeriphClkInitStruct.PLL2.PLL2Q = 4;
+  PeriphClkInitStruct.PLL2.PLL2R = 4;
   PeriphClkInitStruct.PLL2.PLL2RGE = RCC_PLL2VCIRANGE_3;
   PeriphClkInitStruct.PLL2.PLL2VCOSEL = RCC_PLL2VCOWIDE;
   PeriphClkInitStruct.PLL2.PLL2FRACN = 0;

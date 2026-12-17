@@ -73,13 +73,36 @@ void Error_Handler(void);
 /*
  * Feature switches. 1 = block is initialised and run, 0 = skipped.
  * Clock, GPIO, DMA and USART1 (console) are always on.
- * Rev B bring-up: HyperRAM on (IC3 fitted on board #1, 2026-12-17), the rest
- * off. The 1 s stats line in the main loop is the heartbeat (counters stay 0).
+ * Rev B bring-up: HyperRAM on (IC3 fitted on board #1, 2026-12-17), CAN on
+ * (J4 only, 2026-12-17), the rest off. The 1 s stats line in the main loop is the heartbeat (counters stay 0).
  * Each can be overridden from the compiler command line, e.g. -DBA2_ENABLE_CAN=1.
  * HyperRAM capture runs only when both CAN and HYPERRAM are 1.
  */
 #ifndef BA2_ENABLE_CAN
-#define BA2_ENABLE_CAN       0  /* FDCAN1/3 init, CAN sniffer            */
+#define BA2_ENABLE_CAN       1  /* CAN sniffer (channels below)          */
+#endif
+/*
+ * CAN channels, used only when BA2_ENABLE_CAN is 1.
+ * CAN2 = FDCAN3, PF6/PF7, U2 TJA1044, J4 (non-isolated), STB on PF8.
+ * CAN1 = FDCAN1, J5, IC4 ADM3055E (isolated). Keep it 0 for now: the
+ * generated code still puts FDCAN1 on PA11/PA12 (USB FS D-/D+) and
+ * FD1_STBM on PA10; Rev B uses PD0/PD1 and PD3 (docs/PIN_AUDIT.md F1/F2).
+ */
+#ifndef BA2_ENABLE_CAN_ISO
+#define BA2_ENABLE_CAN_ISO   0  /* CAN1, FDCAN1, isolated, J5            */
+#endif
+/*
+ * Bit rates, matched to the BA1 generator_CAN default (CAN FD + BRS,
+ * 1 Mbit/s nominal, 5 Mbit/s data, 80 MHz FDCAN clock, same time quanta).
+ * Nominal: 500000 or 1000000. Data: 2000000 or 5000000.
+ * The controller runs in FD+BRS format, so it also receives classic
+ * frames at the nominal rate (generator "can classic 1m" / "500k").
+ */
+#ifndef BA2_CAN_NOMINAL_BITRATE
+#define BA2_CAN_NOMINAL_BITRATE  1000000U
+#endif
+#ifndef BA2_CAN_DATA_BITRATE
+#define BA2_CAN_DATA_BITRATE     5000000U
 #endif
 #ifndef BA2_ENABLE_SD
 #define BA2_ENABLE_SD        0  /* SDMMC1, FatFs and their tests         */
