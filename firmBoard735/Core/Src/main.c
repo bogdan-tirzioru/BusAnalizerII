@@ -267,7 +267,13 @@ void SystemClock_Config(void)
   /** Configure LSE Drive Capability
   */
   HAL_PWR_EnableBkUpAccess();
-  __HAL_RCC_LSEDRIVE_CONFIG(RCC_LSEDRIVE_LOW);
+  /* LSEDRV is only taken while the LSE is off. The backup domain survives a
+   * reset, so if Q2 was left on but never became ready, stop it first. */
+  if (__HAL_RCC_GET_FLAG(RCC_FLAG_LSERDY) == 0U)
+  {
+    __HAL_RCC_LSE_CONFIG(RCC_LSE_OFF);
+  }
+  __HAL_RCC_LSEDRIVE_CONFIG(BA2_LSE_DRIVE);
 
   /** Initializes the RCC Oscillators according to the specified parameters
   * in the RCC_OscInitTypeDef structure.
