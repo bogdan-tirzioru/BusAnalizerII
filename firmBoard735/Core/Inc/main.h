@@ -78,7 +78,7 @@ void Error_Handler(void);
  * Each MX_xxx_Init() returns early from its USER CODE 0 block when its
  * switch is 0, so the switches survive CubeMX regeneration.
  * Rev B bring-up: HyperRAM on (IC3 fitted on board #1, 2026-12-17), CAN on
- * (J4 only, 2026-12-17), the rest off. The 1 s stats line in the main loop is the heartbeat (counters stay 0).
+ * (J4 2026-12-17, J5 isolated added 2026-12-20), the rest off. The 1 s stats line in the main loop is the heartbeat (counters stay 0).
  * Each can be overridden from the compiler command line, e.g. -DBA2_ENABLE_CAN=1.
  * HyperRAM capture runs only when both CAN and HYPERRAM are 1.
  */
@@ -92,7 +92,7 @@ void Error_Handler(void);
  * PD3 starts high (standby); MX_FDCAN1_Init() drives it low when enabled.
  */
 #ifndef BA2_ENABLE_CAN_ISO
-#define BA2_ENABLE_CAN_ISO   0  /* CAN1, FDCAN1, isolated, J5            */
+#define BA2_ENABLE_CAN_ISO   1  /* CAN1, FDCAN1, isolated, J5            */
 #endif
 /*
  * Bit rates, matched to the BA1 generator_CAN default (CAN FD + BRS,

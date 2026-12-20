@@ -1,0 +1,9 @@
+# Isolated CAN1 (J5, FDCAN1, ADM3055E) against the BA1 generator.
+# Needs firmware built with BA2_ENABLE_CAN=1 and BA2_ENABLE_CAN_ISO=1, and
+# the generator wired to J5. The main loop prints a 'CANCH j5rx=...' line
+# per second next to the 'CAN rx=...' totals.
+include  can.rules
+require  CANCH j5rx=\d+
+min_last 1000 CANCH j5rx=(\d+)
+max_all  0 j5err=(\d+)
+max_all  0 j5fifoLost=(\d+)

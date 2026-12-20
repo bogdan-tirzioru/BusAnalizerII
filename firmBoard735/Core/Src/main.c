@@ -248,6 +248,18 @@ int main(void)
               (unsigned long)CAN_Sniffer_GetMaxFifoFill(),
               (unsigned long)CAN_Sniffer_GetErrorCount(),
               (unsigned long)cycles_per_frame);
+#if BA2_ENABLE_CAN && BA2_ENABLE_CAN_ISO
+          /* Per-channel split, so a test can tell J5 from J4. */
+          Console_Printf(
+              "CANCH j5rx=%lu j5err=%lu j5fifoLost=%lu "
+              "j4rx=%lu j4err=%lu j4fifoLost=%lu\r\n",
+              (unsigned long)CAN_Sniffer_GetChannelRxCount(CAN_SNIFFER_CHANNEL_1),
+              (unsigned long)CAN_Sniffer_GetChannelErrorCount(CAN_SNIFFER_CHANNEL_1),
+              (unsigned long)CAN_Sniffer_GetChannelFifoLostEvents(CAN_SNIFFER_CHANNEL_1),
+              (unsigned long)CAN_Sniffer_GetChannelRxCount(CAN_SNIFFER_CHANNEL_2),
+              (unsigned long)CAN_Sniffer_GetChannelErrorCount(CAN_SNIFFER_CHANNEL_2),
+              (unsigned long)CAN_Sniffer_GetChannelFifoLostEvents(CAN_SNIFFER_CHANNEL_2));
+#endif
       }
   }
   /* USER CODE END 3 */

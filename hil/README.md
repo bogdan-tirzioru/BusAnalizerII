@@ -46,6 +46,7 @@ Build with parameters, tick `RUN_HIL`, pick a profile:
 | `boot` | banner, CPU clock, board ID, main-loop `CAN rx=` heartbeat, no `FAIL`/fault text | anything |
 | `hyperram` (default) | `boot` + HyperRAM memory, config register and burst stress tests, 0 byte errors | `BA2_ENABLE_HYPERRAM=1` (master default) |
 | `can` | `boot` + at least 1000 frames received, 0 drop/FIFO lost/errors | `BA2_ENABLE_CAN=1`, generator wired to J4, `HIL_CANGEN_CMDS` set |
+| `can_iso` | `can` + at least 1000 frames on J5 (`CANCH j5rx=`), 0 J5 errors/FIFO lost | `BA2_ENABLE_CAN_ISO=1`, generator wired to J5, `HIL_CANGEN_CMDS` set |
 
 `HIL_CANGEN_CMDS` example for the `can` profile (one command per line,
 the same text you would type in the generator terminal):
