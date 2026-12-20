@@ -11,6 +11,22 @@ pipeline {
   parameters {
     string(name: 'GIT_REF', defaultValue: '*/master',
            description: 'Git branch pattern or refs/tags/<tag>')
+    booleanParam(name: 'RUN_HIL', defaultValue: false,
+           description: 'After the build, flash the board with J-Link, capture its console and check it (hil/README.md)')
+    choice(name: 'HIL_PROFILE', choices: ['hyperram', 'boot', 'can'],
+           description: 'Pass/fail rules: hil/expect/<profile>.rules')
+    string(name: 'HIL_SECONDS', defaultValue: '30',
+           description: 'Console capture length in seconds (a profile may stop earlier)')
+    text(name: 'HIL_CANGEN_CMDS', defaultValue: '',
+           description: 'generator_CAN commands sent before flashing, one per line, e.g. "can fd 1m 5m" then "50". Empty: CAN generator not used')
+    string(name: 'JLINK_SERIAL', defaultValue: '269304348',
+           description: 'J-Link probe serial number (empty: the only probe connected)')
+    string(name: 'HIL_CONSOLE_PORT', defaultValue: '/dev/hil-ba2-console',
+           description: 'BusAnalizerII USART1 console (SV1) USB-UART')
+    string(name: 'HIL_CANGEN_PORT', defaultValue: '/dev/hil-cangen',
+           description: 'generator_CAN USART1 USB-UART')
+    booleanParam(name: 'STOP_GDB_SERVER', defaultValue: false,
+           description: 'Stop a running scripts/jlink-remote.sh GDB server so it frees the probe')
   }
 
   environment {
@@ -77,11 +93,39 @@ sha256sum "$elf" | tee firmware.sha256
 '''
       }
     }
+
+    stage('Hardware test') {
+      when { expression { return params.RUN_HIL == true } }
+      steps {
+        timeout(time: 25, unit: 'MINUTES') {
+          // run_hil.sh holds an flock on the rig for the whole run, so a
+          // manual run and a Jenkins run never flash the board at once.
+          withEnv([
+            "HIL_PROFILE=${params.HIL_PROFILE ?: 'hyperram'}",
+            "HIL_SECONDS=${params.HIL_SECONDS ?: '30'}",
+            "HIL_CANGEN_CMDS=${params.HIL_CANGEN_CMDS ?: ''}",
+            "JLINK_SERIAL=${params.JLINK_SERIAL ?: ''}",
+            "HIL_CONSOLE_PORT=${params.HIL_CONSOLE_PORT ?: '/dev/hil-ba2-console'}",
+            "HIL_CANGEN_PORT=${params.HIL_CANGEN_PORT ?: '/dev/hil-cangen'}",
+            "STOP_GDB_SERVER=${params.STOP_GDB_SERVER ? '1' : '0'}",
+          ]) {
+            sh '''#!/usr/bin/env bash
+set -euo pipefail
+elf=$(find "$PROJECT_NAME/Debug" -maxdepth 1 -type f -name '*.elf' -print -quit)
+test -n "$elf"
+mkdir -p hil-out
+"$GNU_ARM_BIN/arm-none-eabi-objcopy" -O ihex "$elf" hil-out/firmware.hex
+bash hil/run_hil.sh hil-out/firmware.hex hil-out
+'''
+          }
+        }
+      }
+    }
   }
 
   post {
     always {
-      archiveArtifacts artifacts: 'cubeide-build.log,git-commit.txt,git-describe.txt,firmware-size.txt,firmware.sha256,firmBoard735/Debug/*.elf,firmBoard735/Debug/*.map,firmBoard735/Debug/*.hex,firmBoard735/Debug/*.bin',
+      archiveArtifacts artifacts: 'cubeide-build.log,git-commit.txt,git-describe.txt,firmware-size.txt,firmware.sha256,firmBoard735/Debug/*.elf,firmBoard735/Debug/*.map,firmBoard735/Debug/*.hex,firmBoard735/Debug/*.bin,hil-out/**',
                        allowEmptyArchive: true,
                        fingerprint: true
     }

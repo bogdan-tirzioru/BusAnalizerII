@@ -1,0 +1,9 @@
+# Firmware reached main() and printed the console banner and board ID.
+# Used by every other profile through 'include boot.rules'.
+order    BusAnalyzerII console ready
+order    CPU clock\s*:\s*\d+ Hz
+order    BusAnalyzerII board identification
+order    Device ID\s*:\s*0x483
+# Any test that reports failure fails the run.
+forbid   \bFAIL
+forbid   (?i)hardfault|error_handler|assert_failed|Wrong parameters

@@ -1,0 +1,11 @@
+# CAN sniffer against the BA1 generator. Needs firmware built with
+# BA2_ENABLE_CAN=1 and the generator wired to J4 (CAN2, FDCAN3).
+# The main loop prints one 'CAN rx=...' line per second.
+include  boot.rules
+require  CAN rx=\d+
+min_last 1000 CAN rx=(\d+)
+max_all  0 \bdrop=(\d+)
+max_all  0 fifoLost=(\d+)
+max_all  0 hramErr=(\d+)
+max_all  0 hramLost=(\d+)
+max_all  0 \berrors=(\d+)
