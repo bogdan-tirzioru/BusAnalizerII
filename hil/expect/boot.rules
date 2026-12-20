@@ -1,0 +1,12 @@
+# Firmware reached main(), printed the banner and board ID, and the main
+# loop is alive (it prints one 'CAN rx=...' status line per second, also
+# when CAN is disabled). Used by every other profile via 'include boot.rules'.
+order    BusAnalyzerII console ready
+order    CPU clock\s*:\s*\d+ Hz
+order    BusAnalyzerII board identification
+order    Board\s*:\s*BusAnalyzerII
+order    Device ID\s*:\s*0x483
+require  CAN rx=\d+
+# Any test that reports failure fails the run.
+forbid   \bFAIL
+forbid   (?i)hardfault|error_handler|assert_failed|Wrong parameters
