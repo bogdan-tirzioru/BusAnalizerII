@@ -59,7 +59,7 @@ extern PCD_HandleTypeDef hpcd_USB_OTG_HS;
 /* USER CODE BEGIN 1 */
 /*
  * External Waveshare USB3300: RESET is active HIGH, not NRST polarity.
- * PC7 is asserted by MX_GPIO_Init(). Keep STP high while the PHY starts;
+ * PD8 (USB_PH_RESET) is asserted by MX_GPIO_Init(). Keep STP high while the PHY starts;
  * HAL_PCD_MspInit() hands STP back to the ULPI alternate function later.
  *
  * USB3300 datasheet sections 6.1.9.2/3 and 6.1.11 require an active CLKOUT
@@ -72,7 +72,7 @@ static void USB_ExternalPhyReset(void)
 {
   GPIO_InitTypeDef gpio = {0};
 
-  HAL_GPIO_WritePin(USB_PHY_RESET_GPIO_Port, USB_PHY_RESET_Pin, GPIO_PIN_SET);
+  HAL_GPIO_WritePin(USB_PH_RESET_GPIO_Port, USB_PH_RESET_Pin, GPIO_PIN_SET);
   HAL_GPIO_WritePin(GPIOC, GPIO_PIN_0, GPIO_PIN_SET);
   gpio.Pin = GPIO_PIN_0; /* ULPI STP: startup protection / wake request */
   gpio.Mode = GPIO_MODE_OUTPUT_PP;
@@ -80,11 +80,11 @@ static void USB_ExternalPhyReset(void)
   gpio.Speed = GPIO_SPEED_FREQ_LOW;
   HAL_GPIO_Init(GPIOC, &gpio);
 
-  printf("USB PHY: PC7 RESET asserted, STP high; startup guard 10 ms\r\n");
+  printf("USB PHY: PD8 RESET asserted, STP high; startup guard 10 ms\r\n");
   HAL_Delay(10U);
-  HAL_GPIO_WritePin(USB_PHY_RESET_GPIO_Port, USB_PHY_RESET_Pin, GPIO_PIN_RESET);
+  HAL_GPIO_WritePin(USB_PH_RESET_GPIO_Port, USB_PH_RESET_Pin, GPIO_PIN_RESET);
   HAL_Delay(1U); /* Keep STP and data inputs stable after RESET release. */
-  printf("USB PHY: PC7 RESET released low; recovery guard 1 ms complete\r\n");
+  printf("USB PHY: PD8 RESET released low; recovery guard 1 ms complete\r\n");
 }
 
 /* Keep the current attach sequence until its role in enumeration is verified. */
@@ -111,6 +111,9 @@ static void USB_DiagReconnect(void)
 void MX_USB_DEVICE_Init(void)
 {
   /* USER CODE BEGIN USB_DEVICE_Init_PreTreatment */
+#if !BA2_ENABLE_USB
+  return; /* feature switch off (main.h) */
+#endif
   /*
    * USB bring-up diagnostics need printf() before the USB stack starts.
    * USART1 and its DMA are already initialized by main() at this point.
@@ -140,25 +143,18 @@ void MX_USB_DEVICE_Init(void)
   {
     Error_Handler();
   }
-  printf("USB: USBD_Init OK\r\n");
-
   if (USBD_RegisterClass(&hUsbDeviceHS, &USBD_CDC) != USBD_OK)
   {
     Error_Handler();
   }
-  printf("USB: USBD_RegisterClass OK\r\n");
-
   if (USBD_CDC_RegisterInterface(&hUsbDeviceHS, &USBD_Interface_fops_HS) != USBD_OK)
   {
     Error_Handler();
   }
-  printf("USB: USBD_CDC_RegisterInterface OK\r\n");
-
   if (USBD_Start(&hUsbDeviceHS) != USBD_OK)
   {
     Error_Handler();
   }
-  printf("USB: USBD_Start OK\r\n");
 
   /* USER CODE BEGIN USB_DEVICE_Init_PostTreatment */
   HAL_PWREx_EnableUSBVoltageDetector();

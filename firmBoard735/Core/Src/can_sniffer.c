@@ -18,12 +18,52 @@
 #define RX_ELEMENT_BRS_MASK   0x00100000U
 #define RX_ELEMENT_FDF_MASK   0x00200000U
 
-extern FDCAN_HandleTypeDef hfdcan1;
 extern FDCAN_HandleTypeDef hfdcan3;
+
+/*
+ * Bit timing for an 80 MHz FDCAN kernel clock (PLL2Q), identical to the BA1
+ * generator_CAN firmware so both ends sample at the same point.
+ *   Nominal: 16 tq (1 + 13 + 2), SJW 2, SP 87.5 %
+ *            prescaler 5 -> 1 Mbit/s, 10 -> 500 kbit/s
+ *   Data   : 5 Mbit/s  = prescaler 1, 16 tq (1 + 12 + 3), SJW 3, SP 81.25 %
+ *            2 Mbit/s  = prescaler 2, 20 tq (1 + 15 + 4), SJW 4, SP 80 %
+ */
+#if (BA2_CAN_NOMINAL_BITRATE == 1000000U)
+#define CAN_NOMINAL_PRESCALER 5U
+#elif (BA2_CAN_NOMINAL_BITRATE == 500000U)
+#define CAN_NOMINAL_PRESCALER 10U
+#else
+#error "BA2_CAN_NOMINAL_BITRATE must be 500000U or 1000000U"
+#endif
+
+#if (BA2_CAN_DATA_BITRATE == 5000000U)
+#define CAN_DATA_PRESCALER 1U
+#define CAN_DATA_SJW       3U
+#define CAN_DATA_SEG1      12U
+#define CAN_DATA_SEG2      3U
+#elif (BA2_CAN_DATA_BITRATE == 2000000U)
+#define CAN_DATA_PRESCALER 2U
+#define CAN_DATA_SJW       4U
+#define CAN_DATA_SEG1      15U
+#define CAN_DATA_SEG2      4U
+#else
+#error "BA2_CAN_DATA_BITRATE must be 2000000U or 5000000U"
+#endif
+
+/* Message RAM is 2560 words shared by all FDCANs. One 64-byte RX element is
+ * 18 words, so 64 elements take 1152 words; FDCAN3 starts after FDCAN1's. */
+#define CAN_RX_FIFO_ELEMENTS   64U
+#define CAN1_MSG_RAM_OFFSET    0U
+#define CAN2_MSG_RAM_OFFSET    1280U
+
+#if BA2_ENABLE_CAN_ISO
+extern FDCAN_HandleTypeDef hfdcan1;
+#endif
 
 typedef struct
 {
   FDCAN_HandleTypeDef *hfdcan;
+  bool enabled;
   uint8_t frame_channel_flag;
   uint32_t rx_count;
   uint32_t error_count;
@@ -162,8 +202,56 @@ static void CAN_Sniffer_CycleCounter_Init(void)
   DWT->CTRL |= DWT_CTRL_CYCCNTENA_Msk;
 }
 
+/* Re-initialise a generated FDCAN handle as a CAN FD+BRS listen-only
+ * receiver with the generator's bit timing and a 64 x 64-byte RX FIFO0. */
+static bool CAN_Sniffer_ConfigureChannel(CAN_SnifferChannel *ctx,
+                                         uint32_t msg_ram_offset)
+{
+  FDCAN_HandleTypeDef *hfdcan = ctx->hfdcan;
+
+  if (HAL_FDCAN_DeInit(hfdcan) != HAL_OK)
+  {
+    return false;
+  }
+
+  hfdcan->Init.FrameFormat = FDCAN_FRAME_FD_BRS;
+  hfdcan->Init.Mode = FDCAN_MODE_BUS_MONITORING;
+  hfdcan->Init.AutoRetransmission = DISABLE;
+  hfdcan->Init.TransmitPause = DISABLE;
+  hfdcan->Init.ProtocolException = DISABLE;
+  hfdcan->Init.NominalPrescaler = CAN_NOMINAL_PRESCALER;
+  hfdcan->Init.NominalSyncJumpWidth = 2U;
+  hfdcan->Init.NominalTimeSeg1 = 13U;
+  hfdcan->Init.NominalTimeSeg2 = 2U;
+  hfdcan->Init.DataPrescaler = CAN_DATA_PRESCALER;
+  hfdcan->Init.DataSyncJumpWidth = CAN_DATA_SJW;
+  hfdcan->Init.DataTimeSeg1 = CAN_DATA_SEG1;
+  hfdcan->Init.DataTimeSeg2 = CAN_DATA_SEG2;
+  hfdcan->Init.MessageRAMOffset = msg_ram_offset;
+  hfdcan->Init.StdFiltersNbr = 0U;
+  hfdcan->Init.ExtFiltersNbr = 0U;
+  hfdcan->Init.RxFifo0ElmtsNbr = CAN_RX_FIFO_ELEMENTS;
+  hfdcan->Init.RxFifo0ElmtSize = FDCAN_DATA_BYTES_64;
+  hfdcan->Init.RxFifo1ElmtsNbr = 0U;
+  hfdcan->Init.RxFifo1ElmtSize = FDCAN_DATA_BYTES_8;
+  hfdcan->Init.RxBuffersNbr = 0U;
+  hfdcan->Init.RxBufferSize = FDCAN_DATA_BYTES_8;
+  hfdcan->Init.TxEventsNbr = 0U;
+  hfdcan->Init.TxBuffersNbr = 0U;
+  hfdcan->Init.TxFifoQueueElmtsNbr = 0U;
+  hfdcan->Init.TxFifoQueueMode = FDCAN_TX_FIFO_OPERATION;
+  hfdcan->Init.TxElmtSize = FDCAN_DATA_BYTES_8;
+
+  return HAL_FDCAN_Init(hfdcan) == HAL_OK;
+}
+
 static bool CAN_Sniffer_StartChannel(CAN_SnifferChannel *ctx)
 {
+  if (!ctx->enabled)
+  {
+    return true;
+  }
+
   ctx->hfdcan->Instance->IR = FDCAN_IR_RF0L;
 
   return
@@ -185,9 +273,13 @@ void CAN_Sniffer_Init(void)
   CAN_CaptureBuffer_Init();
   (void)memset(channels, 0, sizeof(channels));
 
+#if BA2_ENABLE_CAN_ISO
   channels[0].hfdcan = &hfdcan1;
+  channels[0].enabled = true;
+#endif
   channels[0].frame_channel_flag = 0U;
   channels[1].hfdcan = &hfdcan3;
+  channels[1].enabled = true;
   channels[1].frame_channel_flag = CAN_FRAME_FLAG_CHANNEL_2;
 
   next_channel = 0U;
@@ -201,10 +293,17 @@ void CAN_Sniffer_Init(void)
                  (unsigned long)CAN_CAPTURE_CAPACITY,
                  (unsigned long)(CAN_CAPTURE_CAPACITY *
                                  sizeof(CAN_SnifferFrame)));
-  Console_Printf("\r\n--- DUAL CAN FD SNIFFER ---\r\n");
-  Console_Printf("CAN1/CAN2   : FDCAN1 / FDCAN3\r\n");
-  Console_Printf("Mode        : BUS MONITORING\r\n");
-  Console_Printf("Nominal/data: 1 Mbit/s / 5 Mbit/s\r\n");
+  Console_Printf("\r\n--- CAN FD SNIFFER ---\r\n");
+  Console_Printf("CAN1 (J5)   : FDCAN1 isolated, %s\r\n",
+                 channels[0].enabled ? "ON" : "OFF");
+  Console_Printf("CAN2 (J4)   : FDCAN3 non-isolated, %s\r\n",
+                 channels[1].enabled ? "ON" : "OFF");
+  Console_Printf("Mode        : BUS MONITORING (no ACK, no TX)\r\n");
+  Console_Printf("Format      : CAN FD + BRS (classic frames also received)\r\n");
+  Console_Printf("Nominal/data: %lu / %lu bit/s, FDCAN clock %lu Hz\r\n",
+                 (unsigned long)BA2_CAN_NOMINAL_BITRATE,
+                 (unsigned long)BA2_CAN_DATA_BITRATE,
+                 (unsigned long)HAL_RCCEx_GetPeriphCLKFreq(RCC_PERIPHCLK_FDCAN));
   Console_Printf("STD/EXT/RTR : ACCEPT ALL\r\n");
   Console_Printf("RX FIFO0    : 64 x 64-byte elements per channel\r\n");
   Console_Printf("RX read path: DIRECT MESSAGE RAM -> ZERO-COPY SRAM\r\n");
@@ -213,6 +312,14 @@ void CAN_Sniffer_Init(void)
 
   /* Do not let startup diagnostics fill the hardware FIFOs before polling. */
   Console_Flush();
+
+  if ((channels[0].enabled &&
+       !CAN_Sniffer_ConfigureChannel(&channels[0], CAN1_MSG_RAM_OFFSET)) ||
+      (channels[1].enabled &&
+       !CAN_Sniffer_ConfigureChannel(&channels[1], CAN2_MSG_RAM_OFFSET)))
+  {
+    Error_Handler();
+  }
 
   if (!CAN_Sniffer_StartChannel(&channels[0]) ||
       !CAN_Sniffer_StartChannel(&channels[1]))
@@ -232,6 +339,11 @@ static void CAN_Sniffer_ProcessChannel(CAN_SnifferChannel *ctx)
   uint32_t cycle_end;
   uint32_t frames_to_drain;
   bool buffer_full;
+
+  if (!ctx->enabled)
+  {
+    return;
+  }
 
   fifo_status = ctx->hfdcan->Instance->RXF0S;
   fill = fifo_status & FDCAN_RXF0S_F0FL;

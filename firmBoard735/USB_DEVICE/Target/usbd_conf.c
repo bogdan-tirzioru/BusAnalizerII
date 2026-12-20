@@ -106,14 +106,14 @@ void HAL_PCD_MspInit(PCD_HandleTypeDef* pcdHandle)
     GPIO_InitStruct.Pin = GPIO_PIN_0|GPIO_PIN_2|GPIO_PIN_3;
     GPIO_InitStruct.Mode = GPIO_MODE_AF_PP;
     GPIO_InitStruct.Pull = GPIO_NOPULL;
-    GPIO_InitStruct.Speed = GPIO_SPEED_FREQ_VERY_HIGH;
+    GPIO_InitStruct.Speed = GPIO_SPEED_FREQ_HIGH;
     GPIO_InitStruct.Alternate = GPIO_AF10_OTG1_HS;
     HAL_GPIO_Init(GPIOC, &GPIO_InitStruct);
 
     GPIO_InitStruct.Pin = GPIO_PIN_3|GPIO_PIN_5;
     GPIO_InitStruct.Mode = GPIO_MODE_AF_PP;
     GPIO_InitStruct.Pull = GPIO_NOPULL;
-    GPIO_InitStruct.Speed = GPIO_SPEED_FREQ_VERY_HIGH;
+    GPIO_InitStruct.Speed = GPIO_SPEED_FREQ_HIGH;
     GPIO_InitStruct.Alternate = GPIO_AF10_OTG1_HS;
     HAL_GPIO_Init(GPIOA, &GPIO_InitStruct);
 
@@ -121,7 +121,7 @@ void HAL_PCD_MspInit(PCD_HandleTypeDef* pcdHandle)
                           |GPIO_PIN_13|GPIO_PIN_5;
     GPIO_InitStruct.Mode = GPIO_MODE_AF_PP;
     GPIO_InitStruct.Pull = GPIO_NOPULL;
-    GPIO_InitStruct.Speed = GPIO_SPEED_FREQ_VERY_HIGH;
+    GPIO_InitStruct.Speed = GPIO_SPEED_FREQ_HIGH;
     GPIO_InitStruct.Alternate = GPIO_AF10_OTG1_HS;
     HAL_GPIO_Init(GPIOB, &GPIO_InitStruct);
 
@@ -144,6 +144,13 @@ void HAL_PCD_MspInit(PCD_HandleTypeDef* pcdHandle)
     HAL_NVIC_SetPriority(OTG_HS_IRQn, 0, 0);
     HAL_NVIC_EnableIRQ(OTG_HS_IRQn);
   /* USER CODE BEGIN USB_OTG_HS_MspInit 1 */
+    /* CubeMX generates HIGH although the .ioc asks VERY_HIGH for ULPI.
+     * Raise all twelve ULPI pins to VERY_HIGH (OSPEEDR = 3). */
+    GPIOC->OSPEEDR |= (3U << (0U * 2U)) | (3U << (2U * 2U)) | (3U << (3U * 2U));
+    GPIOA->OSPEEDR |= (3U << (3U * 2U)) | (3U << (5U * 2U));
+    GPIOB->OSPEEDR |= (3U << (0U * 2U)) | (3U << (1U * 2U)) | (3U << (5U * 2U)) |
+                      (3U << (10U * 2U)) | (3U << (11U * 2U)) |
+                      (3U << (12U * 2U)) | (3U << (13U * 2U));
 
   /* USER CODE END USB_OTG_HS_MspInit 1 */
   }
@@ -298,10 +305,7 @@ void HAL_PCD_SuspendCallback(PCD_HandleTypeDef *hpcd)
 {
   /* Inform USB library that core enters in suspend Mode. */
   USBD_LL_Suspend((USBD_HandleTypeDef*)hpcd->pData);
-  /* BA2 ULPI investigation: keep the PHY clock ungated during suspend.
-   * Retain this diagnostic override after CubeMX regeneration.
-   */
-  /* __HAL_PCD_GATE_PHYCLOCK(hpcd); */
+  __HAL_PCD_GATE_PHYCLOCK(hpcd);
   /* Enter in STOP mode. */
   /* USER CODE BEGIN 2 */
   if (hpcd->Init.low_power_enable)
