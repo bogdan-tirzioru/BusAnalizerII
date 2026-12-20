@@ -155,8 +155,8 @@ int main(void)
   MX_USB_DEVICE_Init();
   /* USER CODE BEGIN 2 */
   Console_Init(&huart1);
-  printf("\r\nBusAnalyzerII console ready\r\n");
-  printf("CPU clock    : %lu Hz\r\n",
+  Console_Printf("\r\nBusAnalyzerII console ready\r\n");
+  Console_Printf("CPU clock    : %lu Hz\r\n",
          (unsigned long)SystemCoreClock);
   BoardID_Init();
   BoardID_Print(&huart1);
@@ -233,7 +233,7 @@ int main(void)
               cycles_per_frame =
                   (uint32_t)(delta_cycles / delta_frames);
           }
-          printf(
+          Console_Printf(
               "CAN rx=%lu hram=%lu sram=%lu drop=%lu "
               "hramErr=%lu hramLost=%lu wrap=%lu "
               "fifoLost=%lu maxFIFO=%lu errors=%lu cpf=%lu\r\n",
