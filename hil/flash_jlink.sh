@@ -6,7 +6,7 @@
 #
 # Environment (all optional):
 #   JLINK_EXE     J-Link Commander; default: JLinkExe on PATH, then
-#                 /opt/SEGGER/JLink/JLinkExe, then the CubeIDE 1.11 plugin copy
+#                 /opt/SEGGER/JLink*/(bin/)JLinkExe, then the CubeIDE plugin copy
 #   JLINK_SERIAL  probe serial number (empty: the only probe connected)
 #   JLINK_DEVICE  default STM32H735ZG
 #   JLINK_SPEED   SWD speed in kHz, default 4000
@@ -30,7 +30,7 @@ find_jlink() {
   local c
   if [[ -n "${JLINK_EXE:-}" ]]; then echo "$JLINK_EXE"; return; fi
   if c="$(command -v JLinkExe 2>/dev/null)"; then echo "$c"; return; fi
-  for c in /opt/SEGGER/JLink/JLinkExe \
+  for c in /opt/SEGGER/JLink/JLinkExe /opt/SEGGER/JLink*/JLinkExe /opt/SEGGER/JLink*/bin/JLinkExe \
            "$HOME"/.eclipse/com.st.stm32cube.ide.mcu.rcp.product_*/plugins/com.st.stm32cube.ide.mcu.externaltools.jlink.linux64_*/tools/bin/JLinkExe \
            /opt/st/stm32cubeide_*/plugins/com.st.stm32cube.ide.mcu.externaltools.jlink.linux64_*/tools/bin/JLinkExe; do
     [[ -x "$c" ]] && { echo "$c"; return; }
