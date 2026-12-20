@@ -21,9 +21,9 @@ pipeline {
            description: 'generator_CAN commands sent before flashing, one per line, e.g. "can fd 1m 5m" then "50". Empty: CAN generator not used')
     string(name: 'JLINK_SERIAL', defaultValue: '269304348',
            description: 'J-Link probe serial number (empty: the only probe connected)')
-    string(name: 'HIL_CONSOLE_PORT', defaultValue: '/dev/hil-ba2-console',
+    string(name: 'HIL_CONSOLE_PORT', defaultValue: '/dev/serial/by-id/usb-FTDI_FT232R_USB_UART_A50285BI-if00-port0',
            description: 'BusAnalizerII USART1 console (SV1) USB-UART')
-    string(name: 'HIL_CANGEN_PORT', defaultValue: '/dev/hil-cangen',
+    string(name: 'HIL_CANGEN_PORT', defaultValue: '/dev/serial/by-path/pci-0000:02:00.0-usb-0:7.4:1.0-port0',
            description: 'generator_CAN USART1 USB-UART')
     booleanParam(name: 'STOP_GDB_SERVER', defaultValue: false,
            description: 'Stop a running scripts/jlink-remote.sh GDB server so it frees the probe')
@@ -105,8 +105,8 @@ sha256sum "$elf" | tee firmware.sha256
             "HIL_SECONDS=${params.HIL_SECONDS ?: '30'}",
             "HIL_CANGEN_CMDS=${params.HIL_CANGEN_CMDS ?: ''}",
             "JLINK_SERIAL=${params.JLINK_SERIAL ?: ''}",
-            "HIL_CONSOLE_PORT=${params.HIL_CONSOLE_PORT ?: '/dev/hil-ba2-console'}",
-            "HIL_CANGEN_PORT=${params.HIL_CANGEN_PORT ?: '/dev/hil-cangen'}",
+            "HIL_CONSOLE_PORT=${params.HIL_CONSOLE_PORT ?: '/dev/serial/by-id/usb-FTDI_FT232R_USB_UART_A50285BI-if00-port0'}",
+            "HIL_CANGEN_PORT=${params.HIL_CANGEN_PORT ?: '/dev/serial/by-path/pci-0000:02:00.0-usb-0:7.4:1.0-port0'}",
             "STOP_GDB_SERVER=${params.STOP_GDB_SERVER ? '1' : '0'}",
           ]) {
             sh '''#!/usr/bin/env bash
