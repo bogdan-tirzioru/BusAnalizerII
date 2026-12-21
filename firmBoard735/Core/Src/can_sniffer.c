@@ -25,7 +25,8 @@ extern FDCAN_HandleTypeDef hfdcan3;
  * generator_CAN firmware so both ends sample at the same point.
  *   Nominal: 16 tq (1 + 13 + 2), SJW 2, SP 87.5 %
  *            prescaler 5 -> 1 Mbit/s, 10 -> 500 kbit/s
- *   Data   : 5 Mbit/s  = prescaler 1, 16 tq (1 + 12 + 3), SJW 3, SP 81.25 %
+ *   Data   : 5 Mbit/s  = prescaler 1, 16 tq (1 + SEG1 + SEG2), SP from
+ *            BA2_CAN_DATA_5M_SEG1 (generator: 1 + 12 + 3, SP 81.25 %)
  *            2 Mbit/s  = prescaler 2, 20 tq (1 + 15 + 4), SJW 4, SP 80 %
  */
 #if (BA2_CAN_NOMINAL_BITRATE == 1000000U)
@@ -37,10 +38,13 @@ extern FDCAN_HandleTypeDef hfdcan3;
 #endif
 
 #if (BA2_CAN_DATA_BITRATE == 5000000U)
+/* Data sample point at 5 Mbit/s, set by BA2_CAN_DATA_5M_SEG1 (main.h):
+ * 12 -> 1+12+3 = 81.25 % (generator default), 11 -> 75 %, 10 -> 68.75 %.
+ * SEG2 fills the 16 tq bit and SJW follows SEG2. */
 #define CAN_DATA_PRESCALER 1U
-#define CAN_DATA_SJW       3U
-#define CAN_DATA_SEG1      12U
-#define CAN_DATA_SEG2      3U
+#define CAN_DATA_SEG1      (BA2_CAN_DATA_5M_SEG1)
+#define CAN_DATA_SEG2      (15U - (BA2_CAN_DATA_5M_SEG1))
+#define CAN_DATA_SJW       CAN_DATA_SEG2
 #elif (BA2_CAN_DATA_BITRATE == 2000000U)
 #define CAN_DATA_PRESCALER 2U
 #define CAN_DATA_SJW       4U

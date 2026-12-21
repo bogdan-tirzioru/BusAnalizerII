@@ -107,6 +107,14 @@ void Error_Handler(void);
 #ifndef BA2_CAN_DATA_BITRATE
 #define BA2_CAN_DATA_BITRATE     5000000U
 #endif
+/*
+ * 5 Mbit/s data-phase sample point: time segment 1 in tq of a 16 tq bit.
+ * 12 = 81.25 % (generator), 11 = 75 %, 10 = 68.75 %. Earlier sampling
+ * tolerates more ringing on the receive side (2026-12-21 J4/J5 FD losses).
+ */
+#ifndef BA2_CAN_DATA_5M_SEG1
+#define BA2_CAN_DATA_5M_SEG1     11U
+#endif
 #ifndef BA2_ENABLE_SD
 #define BA2_ENABLE_SD        0  /* SDMMC1, FatFs and their tests         */
 #endif
