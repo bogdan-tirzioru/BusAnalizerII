@@ -46,12 +46,20 @@ Build with parameters, tick `RUN_HIL`, pick a profile:
 | `boot` | banner, CPU clock, board ID, main-loop `CAN rx=` heartbeat, no `FAIL`/fault text | anything |
 | `hyperram` (default) | `boot` + HyperRAM memory, config register and burst stress tests, 0 byte errors | `BA2_ENABLE_HYPERRAM=1` (master default) |
 | `can` | `boot` + at least 1000 frames received, 0 drop/FIFO lost/errors | `BA2_ENABLE_CAN=1`, generator wired to J4, `HIL_CANGEN_CMDS` set |
+| `can_iso` | `can` + at least 1000 frames on J5 (`CANCH j5rx=`), 0 J5 errors/FIFO lost | `BA2_ENABLE_CAN_ISO=1`, generator wired to J5, `HIL_CANGEN_CMDS` set |
+
+The `can` and `can_iso` profiles also need the board's HyperRAM capture
+sequence check (`HYPERRAM CAPTURE VERIFY: PASS`), which prints after 100,000
+frames. At 50% generator load that takes about 25 s on two channels and 50 s
+on one, so set `HIL_SECONDS` to 60 or more; the capture stops as soon as the
+check has printed. With `BA2_ENABLE_CAN_ISO=1` the `CANCH` line also shows
+`j5busErr`/`j4busErr`, the CAN protocol errors logged by each FDCAN (ECR.CEL).
 
 `HIL_CANGEN_CMDS` example for the `can` profile (one command per line,
 the same text you would type in the generator terminal):
 
 ```
-can fd 1m 5m
+can fd 1m 2m
 50
 ```
 

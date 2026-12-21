@@ -25,7 +25,8 @@ extern FDCAN_HandleTypeDef hfdcan3;
  * generator_CAN firmware so both ends sample at the same point.
  *   Nominal: 16 tq (1 + 13 + 2), SJW 2, SP 87.5 %
  *            prescaler 5 -> 1 Mbit/s, 10 -> 500 kbit/s
- *   Data   : 5 Mbit/s  = prescaler 1, 16 tq (1 + 12 + 3), SJW 3, SP 81.25 %
+ *   Data   : 5 Mbit/s  = prescaler 1, 16 tq (1 + SEG1 + SEG2), SP from
+ *            BA2_CAN_DATA_5M_SEG1 (generator: 1 + 12 + 3, SP 81.25 %)
  *            2 Mbit/s  = prescaler 2, 20 tq (1 + 15 + 4), SJW 4, SP 80 %
  */
 #if (BA2_CAN_NOMINAL_BITRATE == 1000000U)
@@ -37,10 +38,13 @@ extern FDCAN_HandleTypeDef hfdcan3;
 #endif
 
 #if (BA2_CAN_DATA_BITRATE == 5000000U)
+/* Data sample point at 5 Mbit/s, set by BA2_CAN_DATA_5M_SEG1 (main.h):
+ * 12 -> 1+12+3 = 81.25 % (generator default), 11 -> 75 %, 10 -> 68.75 %.
+ * SEG2 fills the 16 tq bit and SJW follows SEG2. */
 #define CAN_DATA_PRESCALER 1U
-#define CAN_DATA_SJW       3U
-#define CAN_DATA_SEG1      12U
-#define CAN_DATA_SEG2      3U
+#define CAN_DATA_SEG1      (BA2_CAN_DATA_5M_SEG1)
+#define CAN_DATA_SEG2      (15U - (BA2_CAN_DATA_5M_SEG1))
+#define CAN_DATA_SJW       CAN_DATA_SEG2
 #elif (BA2_CAN_DATA_BITRATE == 2000000U)
 #define CAN_DATA_PRESCALER 2U
 #define CAN_DATA_SJW       4U
@@ -67,6 +71,7 @@ typedef struct
   uint8_t frame_channel_flag;
   uint32_t rx_count;
   uint32_t error_count;
+  uint32_t bus_error_count;
   uint32_t fifo_lost_events;
   uint32_t max_fifo_fill;
   uint32_t stress_expected_counter;
@@ -432,6 +437,24 @@ uint32_t CAN_Sniffer_GetChannelErrorCount(uint8_t channel)
 {
   CAN_SnifferChannel *ctx = CAN_Sniffer_GetChannel(channel);
   return (ctx != NULL) ? ctx->error_count : 0U;
+}
+
+/* CAN protocol errors seen on the bus (stuff, form, CRC, ...), taken from
+ * the FDCAN error logging counter ECR.CEL. CEL clears on read and saturates
+ * at 255, so call this at least once per second; the total is a lower bound
+ * if more than 255 errors arrive between calls. */
+uint32_t CAN_Sniffer_GetChannelBusErrorCount(uint8_t channel)
+{
+  CAN_SnifferChannel *ctx = CAN_Sniffer_GetChannel(channel);
+
+  if ((ctx == NULL) || !ctx->enabled || (ctx->hfdcan == NULL))
+  {
+    return 0U;
+  }
+
+  ctx->bus_error_count +=
+      (ctx->hfdcan->Instance->ECR & FDCAN_ECR_CEL) >> FDCAN_ECR_CEL_Pos;
+  return ctx->bus_error_count;
 }
 
 uint32_t CAN_Sniffer_GetBufferedCount(void)

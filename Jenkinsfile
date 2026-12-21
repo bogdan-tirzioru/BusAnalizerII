@@ -13,12 +13,12 @@ pipeline {
            description: 'Git branch pattern or refs/tags/<tag>')
     booleanParam(name: 'RUN_HIL', defaultValue: false,
            description: 'After the build, flash the board with J-Link, capture its console and check it (hil/README.md)')
-    choice(name: 'HIL_PROFILE', choices: ['hyperram', 'boot', 'can'],
+    choice(name: 'HIL_PROFILE', choices: ['hyperram', 'boot', 'can', 'can_iso', 'usb'],
            description: 'Pass/fail rules: hil/expect/<profile>.rules')
     string(name: 'HIL_SECONDS', defaultValue: '30',
            description: 'Console capture length in seconds (a profile may stop earlier)')
     text(name: 'HIL_CANGEN_CMDS', defaultValue: '',
-           description: 'generator_CAN commands sent before flashing, one per line, e.g. "can fd 1m 5m" then "50". Empty: CAN generator not used')
+           description: 'generator_CAN commands sent before flashing, one per line, e.g. "can fd 1m 2m" then "50". Empty: CAN generator not used')
     string(name: 'JLINK_SERIAL', defaultValue: '269304348',
            description: 'J-Link probe serial number (empty: the only probe connected)')
     string(name: 'HIL_CONSOLE_PORT', defaultValue: '/dev/serial/by-id/usb-FTDI_FT232R_USB_UART_A50285BI-if00-port0',

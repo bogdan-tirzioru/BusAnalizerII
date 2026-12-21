@@ -73,7 +73,7 @@ static CAN_SnifferFrame verify_batch[HYPERRAM_VERIFY_BATCH_FRAMES]
  *
  * Supported external generator formats use standard ID 0x100 and a
  * monotonically increasing little-endian counter in data[0..3]:
- *   Classic : DLC 8,  data[4..7] = AA 55 12 34
+ *   Classic : DLC 8,  data[4..7] = (counter + byte index) & 0xff
  *   CAN FD  : DLC 15, data[4..63] = (counter + byte index) & 0xff
  */
 static bool prewrite_have_counter[CAN_SNIFFER_CHANNEL_COUNT];
@@ -243,11 +243,15 @@ static void HyperRAM_Capture_CheckGeneratorPattern(
     else
     {
         *dlc_bad = (frame->dlc != 8U);
-        *payload_bad =
-            (frame->data[4] != 0xAAU) ||
-            (frame->data[5] != 0x55U) ||
-            (frame->data[6] != 0x12U) ||
-            (frame->data[7] != 0x34U);
+
+        for (uint32_t i = 4U; i < 8U; i++)
+        {
+            if (frame->data[i] != (uint8_t)(counter + i))
+            {
+                *payload_bad = true;
+                break;
+            }
+        }
     }
 }
 
