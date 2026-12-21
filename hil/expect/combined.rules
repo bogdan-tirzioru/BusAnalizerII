@@ -1,0 +1,12 @@
+# CAN on J4 and J5 and USB HS CDC at the same time, on one firmware image.
+# Needs BA2_ENABLE_CAN=1, BA2_ENABLE_CAN_ISO=1 and BA2_ENABLE_USB=1 (master
+# defaults), the generator wired to the CAN bus, HIL_CANGEN_CMDS set, and
+# the BA2 USB-C port cabled to the rig PC. run_hil.sh runs the host-side
+# USB echo (hil/usb_cdc_check.py, HIL_USB_SECONDS) while the CAN capture is
+# going on; the run fails if either fails.
+# usb.rules first: USB init prints before the boot banner, and 'order'
+# lines are checked in sequence across included files.
+include  usb.rules
+include  can_iso.rules
+# stop is read from this file only, so repeat it here.
+stop     END HYPERRAM CAPTURE VERIFY

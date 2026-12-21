@@ -10,9 +10,9 @@ build on what the console says. Everything here also runs by hand.
 | --- | --- | --- |
 | BusAnalizerII Rev B board | SWD to J-Link EDU | probe serial `269304348`, `/opt/SEGGER/JLink_V838/bin` |
 | BA2 console, USART1 on SV1, 115200 | FTDI FT232R A50285BI | `/dev/serial/by-id/usb-FTDI_FT232R_USB_UART_A50285BI-if00-port0` |
-| BA1 `generator_CAN` ([BusAnalizer repo](https://github.com/bogdan-tirzioru/BusAnalizer/tree/master/generator_CAN)), USART1, 115200 | CH340, no serial, hub port 7.4 | `/dev/serial/by-path/pci-0000:02:00.0-usb-0:7.4:1.0-port0` (keep it on that port) |
-| generator CAN bus | to BA2 J4 (CAN2, FDCAN3), 120 Ω terminated | |
-| BA2 USB HS (USB3300) | USB cable | `/dev/hil-ba2-usb` (only with `BA2_ENABLE_USB=1`, not tested yet) |
+| BA1 `generator_CAN` ([BusAnalizer repo](https://github.com/bogdan-tirzioru/BusAnalizer/tree/master/generator_CAN)), USART1, 115200 | CH340, no serial, hub port 8.3 | `/dev/serial/by-path/pci-0000:02:00.0-usb-0:8.3:1.0-port0` (keep it on that port; if it moves, change the `HIL_CANGEN_PORT` default in the Jenkinsfile) |
+| generator CAN bus | to BA2 J4 (CAN2, FDCAN3) and J5 (CAN1, FDCAN1, isolated), one bus, terminated | |
+| BA2 USB HS (USB3300) | USB-C J1 (also the board's only supply) | `ttyACM*`, VID:PID 0483:5740, found by `usb_cdc_check.py` |
 
 ## One-time setup
 
@@ -47,6 +47,8 @@ Build with parameters, tick `RUN_HIL`, pick a profile:
 | `hyperram` (default) | `boot` + HyperRAM memory, config register and burst stress tests, 0 byte errors | `BA2_ENABLE_HYPERRAM=1` (master default) |
 | `can` | `boot` + at least 1000 frames received, 0 drop/FIFO lost/errors | `BA2_ENABLE_CAN=1`, generator wired to J4, `HIL_CANGEN_CMDS` set |
 | `can_iso` | `can` + at least 1000 frames on J5 (`CANCH j5rx=`), 0 J5 errors/FIFO lost | `BA2_ENABLE_CAN_ISO=1`, generator wired to J5, `HIL_CANGEN_CMDS` set |
+| `usb` | `boot` lines + USB HS init, `speed=HS`, then a host-side CDC echo after the capture | `BA2_ENABLE_USB=1`, J1 cabled to the rig PC |
+| `combined` | `usb` + `can_iso`, with the CDC echo (`HIL_USB_SECONDS`, default 15) running during the CAN capture | all of the above (master defaults) |
 
 The `can` and `can_iso` profiles also need the board's HyperRAM capture
 sequence check (`HYPERRAM CAPTURE VERIFY: PASS`), which prints after 100,000
@@ -63,13 +65,19 @@ can fd 1m 2m
 50
 ```
 
-The generator gets `can status` added at the end, and `0` (pause) after the
-capture. Results are archived under `hil-out/`:
+Before the commands the generator gets a bare CR, which clears any stray
+bytes in its line buffer, and `can status` is added at the end. The run fails
+right away, before flashing, when the generator answers `Unknown command`,
+`CAN command failed` or `Command too long`, prints no `CAN STATUS` line (not
+responding: replug the CH340), or reports a mode or bit rate other than the
+last `can ...` command asked for (`hil/check_cangen.py`, result in
+`cangen-check.txt`). After the capture the generator gets `0` (pause). Results are archived under `hil-out/`:
 
 - `console.log`: console with time stamps from the start of capture
   (`console.log.raw` is the exact bytes)
 - `hil-summary.txt`: each rule with PASS/FAIL and the line it matched
 - `jlink-flash.log`, `cangen.log`, `hil-run.txt` (image hash, ports, time)
+- `usb-cdc.txt` (`usb` and `combined` profiles): host-side echo result
 
 The stage only runs when `RUN_HIL` is ticked, so normal builds are unchanged.
 
@@ -83,10 +91,18 @@ Close minicom/screen on the console port first; the preflight refuses a port
 that another program holds open. If `scripts/jlink-remote.sh` has a GDB server
 running on the probe, stop it or set `STOP_GDB_SERVER=1`.
 
+## J-Link leftovers
+
+JLinkExe leaves an orphaned copy of itself after each run. `flash_jlink.sh`
+stops its own copy when it exits and, before flashing, any orphaned copy left
+by earlier runs of the same user.
+
 ## Lock
 
 `run_hil.sh` takes an `flock` on `/tmp/busanalizer-hil.lock` for the whole run
 (preflight to verdict), so a manual run and a Jenkins run wait for each other.
+The file is opened read-only, so a lock file created by `jenkins` also works
+for a run by hand.
 The Jenkinsfile also has `disableConcurrentBuilds()`.
 
 ## Adding checks

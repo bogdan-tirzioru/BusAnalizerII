@@ -17,6 +17,8 @@
 #   HIL_CANGEN_CMDS    generator commands, one per line; empty = skip CAN
 #                      generator. Example: $'can fd 1m 5m\n50'
 #   HIL_CANGEN_STOP    command sent after the capture ['0' = pause traffic]
+#   HIL_USB_SECONDS    combined profile: USB CDC echo length, run while the
+#                      CAN capture is going on                  [15]
 #   HIL_LOCK_FILE                                   [/tmp/busanalizer-hil.lock]
 #   HIL_LOCK_WAIT      seconds to wait for the lock            [900]
 #   JLINK_*, STOP_GDB_SERVER: see flash_jlink.sh
@@ -35,6 +37,7 @@ HIL_CANGEN_CMDS="${HIL_CANGEN_CMDS:-}"
 HIL_CANGEN_STOP="${HIL_CANGEN_STOP:-0}"
 HIL_LOCK_FILE="${HIL_LOCK_FILE:-/tmp/busanalizer-hil.lock}"
 HIL_LOCK_WAIT="${HIL_LOCK_WAIT:-900}"
+HIL_USB_SECONDS="${HIL_USB_SECONDS:-15}"
 
 rules="$here/expect/${HIL_PROFILE}.rules"
 mkdir -p "$out"
@@ -43,7 +46,12 @@ image="$(cd "$(dirname "$image")" && pwd)/$(basename "$image")"
 serial_tool=(python3 -I "$here/serial_tool.py")
 
 # ---- lock ---------------------------------------------------------------
-exec 9>"$HIL_LOCK_FILE"
+# flock only needs the file open, so open it read-only: a lock file left by
+# another user (jenkins) then still works for a run by hand.
+if [[ ! -e "$HIL_LOCK_FILE" ]]; then
+  ( umask 000; : > "$HIL_LOCK_FILE" )
+fi
+exec 9<"$HIL_LOCK_FILE"
 echo "Waiting for rig lock $HIL_LOCK_FILE (max ${HIL_LOCK_WAIT}s)..."
 flock -w "$HIL_LOCK_WAIT" 9 || { echo "ERROR: rig is busy"; exit 4; }
 echo "Rig lock acquired."
@@ -87,8 +95,10 @@ stop_cangen() {
   fi
 }
 cap_pid=""
+usb_pid=""
 cleanup() {
   [[ -n "$cap_pid" ]] && kill "$cap_pid" 2>/dev/null || true
+  [[ -n "$usb_pid" ]] && kill "$usb_pid" 2>/dev/null || true
   stop_cangen
 }
 trap cleanup EXIT
@@ -99,8 +109,21 @@ if [[ -n "$HIL_CANGEN_CMDS" ]]; then
   for c in "${cmds[@]}" "can status"; do line_args+=(--line "$c"); done
   echo "Configuring CAN generator on $HIL_CANGEN_PORT: ${cmds[*]}"
   cangen_used=1
+  # A bare CR first: the generator keeps typed bytes in its line buffer until
+  # a CR, so stray bytes (after a replug, say) would be glued onto the first
+  # real command and rejected. Its reply to this CR is not checked.
+  "${serial_tool[@]}" send --port "$HIL_CANGEN_PORT" --line "" \
+    --reply-seconds 0.3 --out "$out/cangen-flush.log"
   "${serial_tool[@]}" send --port "$HIL_CANGEN_PORT" "${line_args[@]}" \
     --reply-seconds 1 --out "$out/cangen.log" --echo
+  check_args=()
+  for c in "${cmds[@]}"; do check_args+=(--cmd "$c"); done
+  if ! python3 -I "$here/check_cangen.py" --log "$out/cangen.log" "${check_args[@]}" \
+       | tee "$out/cangen-check.txt"; then
+    { echo "HIL RESULT: FAIL (CAN generator setup)"; cat "$out/cangen-check.txt"; } \
+      | tee "$out/hil-summary.txt"
+    exit 1
+  fi
 fi
 
 # ---- capture + flash ----------------------------------------------------
@@ -120,9 +143,23 @@ if ! "$here/flash_jlink.sh" "$image" "$out/jlink-flash.log"; then
   exit 1
 fi
 
+if [[ "$HIL_PROFILE" == combined ]]; then
+  # USB CDC echo while the CAN capture runs. The echo waits for the board to
+  # enumerate (up to 20 s) and then runs for HIL_USB_SECONDS.
+  echo "Starting host-side USB CDC echo (${HIL_USB_SECONDS}s) during the capture..."
+  python3 -I "$here/usb_cdc_check.py" --wait 20 --seconds "$HIL_USB_SECONDS" \
+    --out "$out/usb-cdc.txt" > "$out/usb-cdc.stdout" 2>&1 &
+  usb_pid=$!
+fi
+
 echo "Capturing console for up to ${HIL_SECONDS}s..."
 wait "$cap_pid" || true
 cap_pid=""
+usb_rc=0
+if [[ -n "$usb_pid" ]]; then
+  wait "$usb_pid" || usb_rc=$?
+  usb_pid=""
+fi
 rm -f "$ready"
 stop_cangen
 cangen_used=0
@@ -142,6 +179,16 @@ if [[ "$HIL_PROFILE" == usb ]]; then
   usb_rc=$?
   (( rc == 0 )) && rc=$usb_rc
   tail -n 1 "$out/usb-cdc.txt" >> "$out/hil-summary.txt" 2>/dev/null
+elif [[ "$HIL_PROFILE" == combined ]]; then
+  echo "----- usb-cdc (during capture) -----"
+  cat "$out/usb-cdc.stdout" 2>/dev/null
+  (( rc == 0 )) && rc=$usb_rc
+  if [[ -s "$out/usb-cdc.txt" ]]; then
+    tail -n 2 "$out/usb-cdc.txt" >> "$out/hil-summary.txt"
+  else
+    echo "USB CDC RESULT: FAIL (no result file)" >> "$out/hil-summary.txt"
+    (( rc == 0 )) && rc=1
+  fi
 fi
 set -e
 exit $rc

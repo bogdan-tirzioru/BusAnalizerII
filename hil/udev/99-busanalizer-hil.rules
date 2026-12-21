@@ -2,7 +2,8 @@
 # Optional: Jenkins defaults to the /dev/serial/by-id and by-path names, so
 # these rules are only needed for the shorter /dev/hil-* names.
 # Filled in for ghita-desktop 2026-12-20: console = FTDI FT232R A50285BI,
-# generator = CH340 without serial, matched by its hub port 7.4.
+# generator = CH340 without serial, matched by its hub port 7.4
+# (moved to hub port 8.3 on 2026-12-21).
 # To redo: replace each REPLACE_* with the value that
 #   udevadm info -q property -n /dev/ttyUSBx | grep -E 'ID_SERIAL_SHORT|ID_VENDOR_ID|ID_MODEL_ID|ID_PATH='
 # prints for that adapter (hil/udev/list-serial.sh shows them all), then:
@@ -19,7 +20,7 @@
 SUBSYSTEM=="tty", ATTRS{idVendor}=="0403", ATTRS{idProduct}=="6001", ATTRS{serial}=="A50285BI", SYMLINK+="hil-ba2-console", GROUP="dialout", MODE="0660"
 
 # BA1 generator_CAN runtime console, USART1, 115200
-SUBSYSTEM=="tty", ATTRS{idVendor}=="1a86", ATTRS{idProduct}=="7523", ENV{ID_PATH}=="pci-0000:02:00.0-usb-0:7.4:1.0", SYMLINK+="hil-cangen", GROUP="dialout", MODE="0660"
+SUBSYSTEM=="tty", ATTRS{idVendor}=="1a86", ATTRS{idProduct}=="7523", ENV{ID_PATH}=="pci-0000:02:00.0-usb-0:8.3:1.0", SYMLINK+="hil-cangen", GROUP="dialout", MODE="0660"
 
 # BusAnalizerII USB HS device (firmware VID 0x0483 PID 0x5740, CDC ACM),
 # only present with BA2_ENABLE_USB=1. Not used by the tests yet.
