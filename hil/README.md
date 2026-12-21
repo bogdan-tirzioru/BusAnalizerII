@@ -43,8 +43,15 @@ build on what the console says. Everything here also runs by hand.
    `/etc/sudoers.d/busanalizer-hil` (with `sudo visudo -f`):
 
    ```
-   jenkins ALL=(root) NOPASSWD: /usr/sbin/ip link set dev can*, /usr/bin/ip link set dev can*
+   jenkins ALL=(root) NOPASSWD: /usr/sbin/ip link set dev can0 down, /usr/sbin/ip link set dev can0 up, /usr/sbin/ip link set dev can0 type can *
+   jenkins ALL=(root) NOPASSWD: /usr/bin/ip link set dev can0 down, /usr/bin/ip link set dev can0 up, /usr/bin/ip link set dev can0 type can *
+   jenkins ALL=(root) NOPASSWD: /usr/sbin/ip link set dev can1 down, /usr/sbin/ip link set dev can1 up, /usr/sbin/ip link set dev can1 type can *
+   jenkins ALL=(root) NOPASSWD: /usr/bin/ip link set dev can1 down, /usr/bin/ip link set dev can1 up, /usr/bin/ip link set dev can1 type can *
    ```
+
+   Ubuntu on the rig uses sudo-rs, which refuses wildcards inside command
+   arguments (`dev can*`), so each interface name is listed. With BA1's
+   gs_usb firmware plugged in too, BA2 may become can2/can3: add those.
 
    `socketcan_check.py` calls `sudo -n ip link set dev canN ...`; set
    `HIL_IP_CMD` to change that. The test reads frames itself (Python raw CAN
