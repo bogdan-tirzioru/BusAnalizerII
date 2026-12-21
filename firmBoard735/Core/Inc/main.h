@@ -78,7 +78,7 @@ void Error_Handler(void);
  * Each MX_xxx_Init() returns early from its USER CODE 0 block when its
  * switch is 0, so the switches survive CubeMX regeneration.
  * Rev B bring-up: HyperRAM on (IC3 fitted on board #1, 2026-12-17), CAN on
- * (J4 only, 2026-12-17), the rest off. The 1 s stats line in the main loop is the heartbeat (counters stay 0).
+ * (J4 2026-12-17, J5 isolated added 2026-12-20), the rest off. The 1 s stats line in the main loop is the heartbeat (counters stay 0).
  * Each can be overridden from the compiler command line, e.g. -DBA2_ENABLE_CAN=1.
  * HyperRAM capture runs only when both CAN and HYPERRAM are 1.
  */
@@ -92,12 +92,15 @@ void Error_Handler(void);
  * PD3 starts high (standby); MX_FDCAN1_Init() drives it low when enabled.
  */
 #ifndef BA2_ENABLE_CAN_ISO
-#define BA2_ENABLE_CAN_ISO   0  /* CAN1, FDCAN1, isolated, J5            */
+#define BA2_ENABLE_CAN_ISO   1  /* CAN1, FDCAN1, isolated, J5            */
 #endif
 /*
- * Bit rates, matched to the BA1 generator_CAN default (CAN FD + BRS,
- * 1 Mbit/s nominal, 5 Mbit/s data, 80 MHz FDCAN clock, same time quanta).
- * Nominal: 500000 or 1000000. Data: 2000000 or 5000000.
+ * Bit rates, matched to the BA1 generator_CAN (CAN FD + BRS, 80 MHz FDCAN
+ * clock, same time quanta). Default 1 Mbit/s nominal, 2 Mbit/s data: set the
+ * generator with "can fd 1m 2m". Nominal: 500000 or 1000000.
+ * Data: 2000000 or 5000000. 5 Mbit/s loses 0.1-0.3 % of frames on both
+ * J4 and J5 on Rev B #1 (2026-12-21, cause open, see docs/HW_ISSUES.md
+ * HW-016); 2 Mbit/s and classic 1 Mbit/s lose none.
  * The controller runs in FD+BRS format, so it also receives classic
  * frames at the nominal rate (generator "can classic 1m" / "500k").
  */
@@ -105,7 +108,15 @@ void Error_Handler(void);
 #define BA2_CAN_NOMINAL_BITRATE  1000000U
 #endif
 #ifndef BA2_CAN_DATA_BITRATE
-#define BA2_CAN_DATA_BITRATE     5000000U
+#define BA2_CAN_DATA_BITRATE     2000000U
+#endif
+/*
+ * 5 Mbit/s data-phase sample point: time segment 1 in tq of a 16 tq bit.
+ * 12 = 81.25 % (generator), 11 = 75 %, 10 = 68.75 %. Earlier sampling
+ * tolerates more ringing on the receive side (2026-12-21 J4/J5 FD losses).
+ */
+#ifndef BA2_CAN_DATA_5M_SEG1
+#define BA2_CAN_DATA_5M_SEG1     12U
 #endif
 #ifndef BA2_ENABLE_SD
 #define BA2_ENABLE_SD        0  /* SDMMC1, FatFs and their tests         */

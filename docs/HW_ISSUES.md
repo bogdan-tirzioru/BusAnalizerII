@@ -18,6 +18,7 @@ New issues get the next free ID and go under **To be reviewed** until confirmed.
 | HW-001 | Rev B | MCU power / USB FS | VDD33USB (pin 91) and VDD50USB (pin 90) unconnected | Review (design check) | Open | Rev C |
 | HW-002 | Rev B | CAN1 isolation | CAN1 isolation barrier bridged by planes and traces | Review, confirmed by designer | Open | Rev C |
 | HW-005 | Rev B | USB ESD / EMC | No USB ESD protection | Review, confirmed by designer | Open | Rev C |
+| HW-015 | Rev B | CAN1 isolation power | ADM3055E VCC (pin 3) has no decoupling; isoPower converter does not start | Hardware | Open (reworked on #1) | Rev B rework, Rev C |
 
 **To be reviewed**
 
@@ -31,6 +32,7 @@ New issues get the next free ID and go under **To be reviewed** until confirmed.
 | HW-012 | Rev B | USB VBUS sense | USB3300 VBUS sense taken from shared +5V; FS port has no VBUS sense | Review (pin audit) | Open | Rev C |
 | HW-013 | Rev B | USB3300 power | VDDA1.8 (IC2 pin 29) missing 0.1 µF in parallel with 4.7 µF | Review (pin audit) | Open | Rev C |
 | HW-014 | Rev B | CAN2 transceiver | U2 must be a TJA1044 variant with VIO on pin 5; ordered code unverified | Review (pin audit) | Open | Rev B build |
+| HW-016 | Rev B | CAN FD 5 Mbit/s | 0.1–0.3 % of CAN FD frames lost at 5 Mbit/s data rate on J4 and J5; cause not found | Hardware (HIL) | Open, to investigate | — |
 
 **Design options**
 
@@ -81,6 +83,20 @@ Issues confirmed by Bogdan (on hardware or by design check). These will be fixed
 - **Fix for next revision:**
   - [ ] Add a low-capacitance USB ESD array at the connector(s).
 - **Status:** Open (planned for Rev C)
+
+### HW-015 — ADM3055E VCC has no decoupling, isolated supply does not start
+
+- **Board:** Rev B, IC4 ADM3055E (CAN1, J5)
+- **Found:** 2026-12-21, board #1 bring-up (Jenkins HIL builds #23 and #27: J5 received 0 frames while J4 on the same bus received all of them)
+- **Source:** Hardware, confirmed by Bogdan on 2026-12-21
+- **Problem:** IC4 pin 3 (VCC, +5V) has no capacitor in the schematic or the layout; the nearest +5V capacitor (C24) is about 34 mm away. The datasheet and the EVAL-ADM3055EEBZ guide (UG-1372) require 0.1 µF + 10 µF within 2 mm of pin 3, because the internal isoPower converter switches at about 180 MHz. VIO (pin 4) only has C1 100 nF, which the schematic draws on the X1 sheet and the BOM left unfitted.
+- **Symptom:** VCC 4.9 V and VIO 3.3 V were correct, L3/L4 were connected and the isolated rail was not shorted, but VISOOUT (pin 19 to 20) read 0 V. With no bus-side supply, RXD stayed high, so FDCAN1 saw no traffic.
+- **Rework (every Rev B board):** fit C1 100 nF, and solder a 0.1 µF ceramic directly across IC4 pins 3 and 2 with 10 µF in parallel. On board #1 this gave VISOOUT 5 V. Secure the 10 µF so its +5V lead cannot touch C1.
+- **Fix for next revision:**
+  - [ ] Add 0.1 µF (0402/0603, low ESR) + 10 µF between IC4 pin 3 and GND1 (pin 2), within 2 mm.
+  - [ ] Add 0.01 µF + 0.1 µF at VIO (pin 4), and assign C1 to IC4 in the schematic.
+  - [ ] Move C40/C41 (VISOOUT) and C46/C47 (VISOIN) to within 2 mm of their pins.
+- **Status:** Open (reworked on board #1)
 
 ## To be reviewed
 
@@ -183,6 +199,21 @@ Issues found in design reviews and not yet confirmed. Review each one; move it t
 - **Fix:**
   - [ ] Before assembly, confirm the ordered part has VIO on pin 5. If not, order a TJA1044GT (or another VIO variant).
 - **Status:** Open
+
+### HW-016 — CAN FD frames lost at 5 Mbit/s data rate
+
+- **Board:** Rev B #1, J4 (U2 TJA1044, FDCAN3) and J5 (IC4 ADM3055E, FDCAN1)
+- **Found:** 2026-12-21, Jenkins HIL against the BA1 generator_CAN (CAN FD + BRS, 64-byte frames, 50 % load)
+- **Source:** Hardware
+- **Symptom:** At 1 Mbit/s nominal / 5 Mbit/s data, both channels miss 0.1–0.3 % of frames (J4 roughly twice as many as J5), always the same frames on both, with FDCAN form errors (LEC=2) and hundreds of logged protocol errors per run. Frames that arrive are all correct. The generator's own receiver sees no errors.
+- **Not the cause (tested):** classic 1 Mbit/s and CAN FD 1M/2M lose 0 frames on both channels (Jenkins #38, #41); FDCAN clock is exactly 80 MHz from the 8 MHz HSE (J-Link register read); J4 and J5 originally had no termination fitted (only the generator's, 62 Ω measured); Bogdan then reworked the termination toward the two bus ends (R30/R38, R31/R39 62 Ω, generator's removed; final resistance not yet measured), and the loss did not change; data sample point 75 % was worse than 81.25 %.
+- **Still to check:**
+  - [ ] Scope CANH, CANL and CANH − CANL at J4 during the 5 Mbit/s data phase (ringing, slow edges, noise).
+  - [ ] Part numbers and CAN FD rating of the generator's transceivers and of U2 (TJA1044 vs TJA1044GT, see HW-014).
+  - [ ] Twisted-pair cabling instead of flat ribbon, away from power and USB cables.
+  - [ ] Clock accuracy of both boards' 8 MHz crystals.
+- **Workaround:** firmware default data rate is 2 Mbit/s (`BA2_CAN_DATA_BITRATE`, branch feature/can-j5-isolated).
+- **Status:** Open, to investigate (Bogdan, 2026-12-21)
 
 ## Design options
 
