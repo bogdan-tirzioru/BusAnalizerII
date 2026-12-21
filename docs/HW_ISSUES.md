@@ -18,6 +18,7 @@ New issues get the next free ID and go under **To be reviewed** until confirmed.
 | HW-001 | Rev B | MCU power / USB FS | VDD33USB (pin 91) and VDD50USB (pin 90) unconnected | Review (design check) | Open | Rev C |
 | HW-002 | Rev B | CAN1 isolation | CAN1 isolation barrier bridged by planes and traces | Review, confirmed by designer | Open | Rev C |
 | HW-005 | Rev B | USB ESD / EMC | No USB ESD protection | Review, confirmed by designer | Open | Rev C |
+| HW-015 | Rev B | CAN1 isolation power | ADM3055E VCC (pin 3) has no decoupling; isoPower converter does not start | Hardware | Open (reworked on #1) | Rev B rework, Rev C |
 
 **To be reviewed**
 
@@ -81,6 +82,20 @@ Issues confirmed by Bogdan (on hardware or by design check). These will be fixed
 - **Fix for next revision:**
   - [ ] Add a low-capacitance USB ESD array at the connector(s).
 - **Status:** Open (planned for Rev C)
+
+### HW-015 — ADM3055E VCC has no decoupling, isolated supply does not start
+
+- **Board:** Rev B, IC4 ADM3055E (CAN1, J5)
+- **Found:** 2026-12-21, board #1 bring-up (Jenkins HIL builds #23 and #27: J5 received 0 frames while J4 on the same bus received all of them)
+- **Source:** Hardware, confirmed by Bogdan on 2026-12-21
+- **Problem:** IC4 pin 3 (VCC, +5V) has no capacitor in the schematic or the layout; the nearest +5V capacitor (C24) is about 34 mm away. The datasheet and the EVAL-ADM3055EEBZ guide (UG-1372) require 0.1 µF + 10 µF within 2 mm of pin 3, because the internal isoPower converter switches at about 180 MHz. VIO (pin 4) only has C1 100 nF, which the schematic draws on the X1 sheet and the BOM left unfitted.
+- **Symptom:** VCC 4.9 V and VIO 3.3 V were correct, L3/L4 were connected and the isolated rail was not shorted, but VISOOUT (pin 19 to 20) read 0 V. With no bus-side supply, RXD stayed high, so FDCAN1 saw no traffic.
+- **Rework (every Rev B board):** fit C1 100 nF, and solder a 0.1 µF ceramic directly across IC4 pins 3 and 2 with 10 µF in parallel. On board #1 this gave VISOOUT 5 V. Secure the 10 µF so its +5V lead cannot touch C1.
+- **Fix for next revision:**
+  - [ ] Add 0.1 µF (0402/0603, low ESR) + 10 µF between IC4 pin 3 and GND1 (pin 2), within 2 mm.
+  - [ ] Add 0.01 µF + 0.1 µF at VIO (pin 4), and assign C1 to IC4 in the schematic.
+  - [ ] Move C40/C41 (VISOOUT) and C46/C47 (VISOIN) to within 2 mm of their pins.
+- **Status:** Open (reworked on board #1)
 
 ## To be reviewed
 
