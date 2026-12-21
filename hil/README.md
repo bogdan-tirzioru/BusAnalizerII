@@ -59,7 +59,7 @@ check has printed. With `BA2_ENABLE_CAN_ISO=1` the `CANCH` line also shows
 the same text you would type in the generator terminal):
 
 ```
-can fd 1m 5m
+can fd 1m 2m
 50
 ```
 

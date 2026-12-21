@@ -95,9 +95,12 @@ void Error_Handler(void);
 #define BA2_ENABLE_CAN_ISO   1  /* CAN1, FDCAN1, isolated, J5            */
 #endif
 /*
- * Bit rates, matched to the BA1 generator_CAN default (CAN FD + BRS,
- * 1 Mbit/s nominal, 5 Mbit/s data, 80 MHz FDCAN clock, same time quanta).
- * Nominal: 500000 or 1000000. Data: 2000000 or 5000000.
+ * Bit rates, matched to the BA1 generator_CAN (CAN FD + BRS, 80 MHz FDCAN
+ * clock, same time quanta). Default 1 Mbit/s nominal, 2 Mbit/s data: set the
+ * generator with "can fd 1m 2m". Nominal: 500000 or 1000000.
+ * Data: 2000000 or 5000000. 5 Mbit/s loses 0.1-0.3 % of frames on both
+ * J4 and J5 on Rev B #1 (2026-12-21, cause open, see docs/HW_ISSUES.md
+ * HW-016); 2 Mbit/s and classic 1 Mbit/s lose none.
  * The controller runs in FD+BRS format, so it also receives classic
  * frames at the nominal rate (generator "can classic 1m" / "500k").
  */
