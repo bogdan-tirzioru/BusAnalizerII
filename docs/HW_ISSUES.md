@@ -206,7 +206,7 @@ Issues found in design reviews and not yet confirmed. Review each one; move it t
 - **Found:** 2026-12-21, Jenkins HIL against the BA1 generator_CAN (CAN FD + BRS, 64-byte frames, 50 % load)
 - **Source:** Hardware
 - **Symptom:** At 1 Mbit/s nominal / 5 Mbit/s data, both channels miss 0.1–0.3 % of frames (J4 roughly twice as many as J5), always the same frames on both, with FDCAN form errors (LEC=2) and hundreds of logged protocol errors per run. Frames that arrive are all correct. The generator's own receiver sees no errors.
-- **Not the cause (tested):** classic 1 Mbit/s and CAN FD 1M/2M lose 0 frames on both channels (Jenkins #38, #41); FDCAN clock is exactly 80 MHz from the 8 MHz HSE (J-Link register read); termination moved to the two bus ends (J4 and J5 62 Ω + 62 Ω, generator's removed) did not change the loss; data sample point 75 % was worse than 81.25 %.
+- **Not the cause (tested):** classic 1 Mbit/s and CAN FD 1M/2M lose 0 frames on both channels (Jenkins #38, #41); FDCAN clock is exactly 80 MHz from the 8 MHz HSE (J-Link register read); J4 and J5 originally had no termination fitted (only the generator's, 62 Ω measured); Bogdan then reworked the termination toward the two bus ends (R30/R38, R31/R39 62 Ω, generator's removed; final resistance not yet measured), and the loss did not change; data sample point 75 % was worse than 81.25 %.
 - **Still to check:**
   - [ ] Scope CANH, CANL and CANH − CANL at J4 during the 5 Mbit/s data phase (ringing, slow edges, noise).
   - [ ] Part numbers and CAN FD rating of the generator's transceivers and of U2 (TJA1044 vs TJA1044GT, see HW-014).
