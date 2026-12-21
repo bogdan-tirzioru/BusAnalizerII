@@ -6,6 +6,7 @@ speed the kernel negotiated, sends patterned blocks and checks that the
 firmware echoes them back byte for byte.
 
   usb_cdc_check.py [--vid 0483] [--pid 5740] [--wait 15] [--blocks 200]
+                   [--seconds 600]
                    [--block-size 512] [--out result.txt]
 Exit 0 = pass, 1 = echo mismatch/timeout, 2 = device not found.
 """
@@ -34,6 +35,8 @@ def main():
     ap.add_argument("--wait", type=float, default=15.0)
     ap.add_argument("--blocks", type=int, default=200)
     ap.add_argument("--block-size", type=int, default=512)
+    ap.add_argument("--seconds", type=float, default=0.0,
+                    help="run for this long instead of --blocks (stress test)")
     ap.add_argument("--out")
     a = ap.parse_args()
     lines = []
@@ -68,7 +71,10 @@ def main():
         termios.tcflush(fd, termios.TCIOFLUSH)
         total = 0
         t0 = time.time()
-        for i in range(a.blocks):
+        i = 0
+        stop_at = t0 + a.seconds if a.seconds > 0 else None
+        next_report = t0 + 60.0
+        while (i < a.blocks) if stop_at is None else (time.time() < stop_at):
             block = bytes(((i * 7 + k) & 0xFF) for k in range(a.block_size))
             os.write(fd, block)
             got = b""
@@ -84,8 +90,12 @@ def main():
                     f"first difference at byte {bad}")
                 return done(1)
             total += len(block)
+            i += 1
+            if stop_at is not None and time.time() >= next_report:
+                next_report += 60.0
+                log(f"  {time.time() - t0:5.0f} s: {i} blocks, {total} B echoed OK")
         dt = time.time() - t0
-        log(f"Echo OK: {a.blocks} blocks x {a.block_size} B = {total} B "
+        log(f"Echo OK: {i} blocks x {a.block_size} B = {total} B "
             f"in {dt:.2f} s ({total / dt / 1024:.0f} KiB/s round trip, "
             f"one block in flight)")
     finally:
