@@ -32,6 +32,7 @@ New issues get the next free ID and go under **To be reviewed** until confirmed.
 | HW-012 | Rev B | USB VBUS sense | USB3300 VBUS sense taken from shared +5V; FS port has no VBUS sense | Review (pin audit) | Open | Rev C |
 | HW-013 | Rev B | USB3300 power | VDDA1.8 (IC2 pin 29) missing 0.1 µF in parallel with 4.7 µF | Review (pin audit) | Open | Rev C |
 | HW-014 | Rev B | CAN2 transceiver | U2 must be a TJA1044 variant with VIO on pin 5; ordered code unverified | Review (pin audit) | Open | Rev B build |
+| HW-016 | Rev B | CAN FD 5 Mbit/s | 0.1–0.3 % of CAN FD frames lost at 5 Mbit/s data rate on J4 and J5; cause not found | Hardware (HIL) | Open, to investigate | — |
 
 **Design options**
 
@@ -198,6 +199,21 @@ Issues found in design reviews and not yet confirmed. Review each one; move it t
 - **Fix:**
   - [ ] Before assembly, confirm the ordered part has VIO on pin 5. If not, order a TJA1044GT (or another VIO variant).
 - **Status:** Open
+
+### HW-016 — CAN FD frames lost at 5 Mbit/s data rate
+
+- **Board:** Rev B #1, J4 (U2 TJA1044, FDCAN3) and J5 (IC4 ADM3055E, FDCAN1)
+- **Found:** 2026-12-21, Jenkins HIL against the BA1 generator_CAN (CAN FD + BRS, 64-byte frames, 50 % load)
+- **Source:** Hardware
+- **Symptom:** At 1 Mbit/s nominal / 5 Mbit/s data, both channels miss 0.1–0.3 % of frames (J4 roughly twice as many as J5), always the same frames on both, with FDCAN form errors (LEC=2) and hundreds of logged protocol errors per run. Frames that arrive are all correct. The generator's own receiver sees no errors.
+- **Not the cause (tested):** classic 1 Mbit/s and CAN FD 1M/2M lose 0 frames on both channels (Jenkins #38, #41); FDCAN clock is exactly 80 MHz from the 8 MHz HSE (J-Link register read); termination moved to the two bus ends (J4 and J5 62 Ω + 62 Ω, generator's removed) did not change the loss; data sample point 75 % was worse than 81.25 %.
+- **Still to check:**
+  - [ ] Scope CANH, CANL and CANH − CANL at J4 during the 5 Mbit/s data phase (ringing, slow edges, noise).
+  - [ ] Part numbers and CAN FD rating of the generator's transceivers and of U2 (TJA1044 vs TJA1044GT, see HW-014).
+  - [ ] Twisted-pair cabling instead of flat ribbon, away from power and USB cables.
+  - [ ] Clock accuracy of both boards' 8 MHz crystals.
+- **Workaround:** firmware default data rate is 2 Mbit/s (`BA2_CAN_DATA_BITRATE`, branch feature/can-j5-isolated).
+- **Status:** Open, to investigate (Bogdan, 2026-12-21)
 
 ## Design options
 
