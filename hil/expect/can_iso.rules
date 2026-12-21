@@ -3,6 +3,8 @@
 # the generator wired to J5. The main loop prints a 'CANCH j5rx=...' line
 # per second next to the 'CAN rx=...' totals.
 include  can.rules
+# stop is read from this file only, so repeat it here.
+stop     END HYPERRAM CAPTURE VERIFY
 require  CANCH j5rx=\d+
 min_last 1000 CANCH j5rx=(\d+)
 max_all  0 j5err=(\d+)

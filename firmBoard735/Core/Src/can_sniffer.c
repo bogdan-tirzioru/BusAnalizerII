@@ -67,6 +67,7 @@ typedef struct
   uint8_t frame_channel_flag;
   uint32_t rx_count;
   uint32_t error_count;
+  uint32_t bus_error_count;
   uint32_t fifo_lost_events;
   uint32_t max_fifo_fill;
   uint32_t stress_expected_counter;
@@ -432,6 +433,24 @@ uint32_t CAN_Sniffer_GetChannelErrorCount(uint8_t channel)
 {
   CAN_SnifferChannel *ctx = CAN_Sniffer_GetChannel(channel);
   return (ctx != NULL) ? ctx->error_count : 0U;
+}
+
+/* CAN protocol errors seen on the bus (stuff, form, CRC, ...), taken from
+ * the FDCAN error logging counter ECR.CEL. CEL clears on read and saturates
+ * at 255, so call this at least once per second; the total is a lower bound
+ * if more than 255 errors arrive between calls. */
+uint32_t CAN_Sniffer_GetChannelBusErrorCount(uint8_t channel)
+{
+  CAN_SnifferChannel *ctx = CAN_Sniffer_GetChannel(channel);
+
+  if ((ctx == NULL) || !ctx->enabled || (ctx->hfdcan == NULL))
+  {
+    return 0U;
+  }
+
+  ctx->bus_error_count +=
+      (ctx->hfdcan->Instance->ECR & FDCAN_ECR_CEL) >> FDCAN_ECR_CEL_Pos;
+  return ctx->bus_error_count;
 }
 
 uint32_t CAN_Sniffer_GetBufferedCount(void)

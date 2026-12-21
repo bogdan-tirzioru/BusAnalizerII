@@ -2,6 +2,9 @@
 # BA2_ENABLE_CAN=1 and the generator wired to J4 (CAN2, FDCAN3).
 # The main loop prints one 'CAN rx=...' line per second.
 include  boot.rules
+# End the capture once the board's 100,000-frame sequence check has printed.
+stop     END HYPERRAM CAPTURE VERIFY
+require  HYPERRAM CAPTURE VERIFY: PASS
 require  CAN rx=\d+
 min_last 1000 CAN rx=(\d+)
 max_all  0 \bdrop=(\d+)
