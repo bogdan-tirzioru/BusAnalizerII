@@ -136,5 +136,12 @@ set +e
 python3 -I "$here/check_log.py" --rules "$rules" --log "$out/console.log" \
   --summary "$out/hil-summary.txt"
 rc=$?
+if [[ "$HIL_PROFILE" == usb ]]; then
+  echo "Running host-side USB CDC echo test..."
+  python3 -I "$here/usb_cdc_check.py" --out "$out/usb-cdc.txt"
+  usb_rc=$?
+  (( rc == 0 )) && rc=$usb_rc
+  tail -n 1 "$out/usb-cdc.txt" >> "$out/hil-summary.txt" 2>/dev/null
+fi
 set -e
 exit $rc
