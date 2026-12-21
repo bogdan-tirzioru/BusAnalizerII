@@ -105,7 +105,7 @@ void Error_Handler(void);
 #define BA2_CAN_NOMINAL_BITRATE  1000000U
 #endif
 #ifndef BA2_CAN_DATA_BITRATE
-#define BA2_CAN_DATA_BITRATE     5000000U
+#define BA2_CAN_DATA_BITRATE     2000000U
 #endif
 /*
  * 5 Mbit/s data-phase sample point: time segment 1 in tq of a 16 tq bit.
@@ -113,7 +113,7 @@ void Error_Handler(void);
  * tolerates more ringing on the receive side (2026-12-21 J4/J5 FD losses).
  */
 #ifndef BA2_CAN_DATA_5M_SEG1
-#define BA2_CAN_DATA_5M_SEG1     11U
+#define BA2_CAN_DATA_5M_SEG1     12U
 #endif
 #ifndef BA2_ENABLE_SD
 #define BA2_ENABLE_SD        0  /* SDMMC1, FatFs and their tests         */
