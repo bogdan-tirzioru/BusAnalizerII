@@ -32,6 +32,7 @@
 #include "hyperram_capture.h"
 #include "board_id.h"
 #include "rtc_test.h"
+#include "gs_usb_app.h"
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
@@ -180,7 +181,9 @@ int main(void)
 #if BA2_ENABLE_CAN
   CAN_Sniffer_Init();
 #endif
-#if BA2_ENABLE_CAN && BA2_ENABLE_HYPERRAM
+#if BA2_CAN_HOST_CONTROLLED
+  GS_USB_App_Init();
+#elif BA2_ENABLE_CAN && BA2_ENABLE_HYPERRAM
   HyperRAM_Capture_Init();
 #endif
 
@@ -201,7 +204,9 @@ int main(void)
 	CAN_Sniffer_Process();
 #endif
 
-#if BA2_ENABLE_CAN && BA2_ENABLE_HYPERRAM
+#if BA2_CAN_HOST_CONTROLLED
+      GS_USB_App_Task();
+#elif BA2_ENABLE_CAN && BA2_ENABLE_HYPERRAM
       HyperRAM_Capture_Process();
 #endif
 

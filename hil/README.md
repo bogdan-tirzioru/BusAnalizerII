@@ -37,6 +37,19 @@ build on what the console says. Everything here also runs by hand.
    install the SEGGER J-Link package or set `JLINK_EXE` in the job.
 4. **Python 3** only, no extra packages (the serial code uses `termios`).
 
+5. **SocketCAN profile only.** The kernel's `gs_usb` driver must load
+   (`sudo modprobe gs_usb`; Ubuntu loads it on hotplug) and the `jenkins`
+   user needs to run `ip link set` as root without a password. Add
+   `/etc/sudoers.d/busanalizer-hil` (with `sudo visudo -f`):
+
+   ```
+   jenkins ALL=(root) NOPASSWD: /usr/sbin/ip link set dev can*, /usr/bin/ip link set dev can*
+   ```
+
+   `socketcan_check.py` calls `sudo -n ip link set dev canN ...`; set
+   `HIL_IP_CMD` to change that. The test reads frames itself (Python raw CAN
+   sockets), so `can-utils` is not needed.
+
 ## Running from Jenkins
 
 Build with parameters, tick `RUN_HIL`, pick a profile:
@@ -48,7 +61,8 @@ Build with parameters, tick `RUN_HIL`, pick a profile:
 | `can` | `boot` + at least 1000 frames received, 0 drop/FIFO lost/errors | `BA2_ENABLE_CAN=1`, generator wired to J4, `HIL_CANGEN_CMDS` set |
 | `can_iso` | `can` + at least 1000 frames on J5 (`CANCH j5rx=`), 0 J5 errors/FIFO lost | `BA2_ENABLE_CAN_ISO=1`, generator wired to J5, `HIL_CANGEN_CMDS` set |
 | `usb` | `boot` lines + USB HS init, `speed=HS`, then a host-side CDC echo after the capture | `BA2_ENABLE_USB=1`, J1 cabled to the rig PC |
-| `combined` | `usb` + `can_iso`, with the CDC echo (`HIL_USB_SECONDS`, default 15) running during the CAN capture | all of the above (master defaults) |
+| `combined` | `usb` + `can_iso`, with the CDC echo (`HIL_USB_SECONDS`, default 15) running during the CAN capture | all of the above with `BA2_USB_CLASS=BA2_USB_CLASS_CDC` |
+| `socketcan` | USB HS gs_usb: Linux brings the BA2 interfaces up listen-only (`HIL_CAN_BITRATE`/`HIL_CAN_DBITRATE`, default 1M/2M) and `hil/socketcan_check.py` counts the generator frames on J4 and J5 for `HIL_USB_SECONDS`: at least 1000 each, no counter gaps, no kernel RX drops; console shows both channels started and no drops/FIFO lost | `BA2_USB_CLASS=BA2_USB_CLASS_GS_USB` (default), `BA2_ENABLE_CAN_ISO=1`, J1 cabled, generator running, one-time setup below |
 
 The `can` and `can_iso` profiles also need the board's HyperRAM capture
 sequence check (`HYPERRAM CAPTURE VERIFY: PASS`), which prints after 100,000

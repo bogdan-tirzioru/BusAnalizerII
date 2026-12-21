@@ -132,6 +132,24 @@ void Error_Handler(void);
 #ifndef BA2_ENABLE_USB
 #define BA2_ENABLE_USB       1  /* USB HS device (USB3300 ULPI PHY)      */
 #endif
+/*
+ * USB device class, used only when BA2_ENABLE_USB is 1.
+ * GS_USB: gs_usb / candleLight compatible, Linux mainline driver, SocketCAN
+ *         (can0 = J4, can1 = J5), receive-only, listen-only. The host sets
+ *         the bit rates ("ip link set canX type can ... listen-only on") and
+ *         starts each channel; BA2_CAN_*_BITRATE above are then unused.
+ *         HyperRAM capture is off in this mode: USB drains the SRAM queue.
+ * CDC:    the CubeMX-generated CDC echo (2026-12-21 bring-up); CAN starts at
+ *         boot with the bit rates above and is captured to HyperRAM.
+ */
+#define BA2_USB_CLASS_CDC     0
+#define BA2_USB_CLASS_GS_USB  1
+#ifndef BA2_USB_CLASS
+#define BA2_USB_CLASS        BA2_USB_CLASS_GS_USB
+#endif
+/* 1 when the USB host (gs_usb) owns CAN bit timing and start/stop. */
+#define BA2_CAN_HOST_CONTROLLED \
+    (BA2_ENABLE_CAN && BA2_ENABLE_USB && (BA2_USB_CLASS == BA2_USB_CLASS_GS_USB))
 
 /*
  * Protocol v0.1 self-test is kept in the project for regression testing,

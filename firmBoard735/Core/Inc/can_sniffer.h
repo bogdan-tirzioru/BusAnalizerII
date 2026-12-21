@@ -1,6 +1,7 @@
 #ifndef CAN_SNIFFER_H
 #define CAN_SNIFFER_H
 
+#include <stdbool.h>
 #include <stdint.h>
 
 #define CAN_SNIFFER_CHANNEL_1 1U
@@ -27,5 +28,29 @@ void CAN_Sniffer_StressConsume(void);
 uint32_t CAN_Sniffer_GetConsumedCount(void);
 uint64_t CAN_Sniffer_GetCaptureCycles(void);
 uint32_t CAN_Sniffer_GetMeasuredFrames(void);
+
+/*
+ * Runtime control, used by the gs_usb (SocketCAN) host interface.
+ * With BA2_CAN_HOST_CONTROLLED (main.h) CAN_Sniffer_Init() configures the
+ * channels but does not start them; the host does, through these calls.
+ */
+bool CAN_Sniffer_IsChannelAvailable(uint8_t channel);
+bool CAN_Sniffer_IsChannelStarted(uint8_t channel);
+uint32_t CAN_Sniffer_GetKernelClockHz(void);
+bool CAN_Sniffer_SetBitTimingChannel(uint8_t channel,
+                                     uint32_t prop_seg,
+                                     uint32_t phase_seg1,
+                                     uint32_t phase_seg2,
+                                     uint32_t sjw,
+                                     uint32_t brp);
+bool CAN_Sniffer_SetDataBitTimingChannel(uint8_t channel,
+                                         uint32_t prop_seg,
+                                         uint32_t phase_seg1,
+                                         uint32_t phase_seg2,
+                                         uint32_t sjw,
+                                         uint32_t brp);
+bool CAN_Sniffer_StartChannelListenOnly(uint8_t channel, bool can_fd);
+void CAN_Sniffer_StopChannel(uint8_t channel);
+void CAN_Sniffer_StopAll(void);
 
 #endif

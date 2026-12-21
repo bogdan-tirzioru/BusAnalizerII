@@ -68,6 +68,7 @@ typedef struct
 {
   FDCAN_HandleTypeDef *hfdcan;
   bool enabled;
+  bool started;
   uint8_t frame_channel_flag;
   uint32_t rx_count;
   uint32_t error_count;
@@ -259,7 +260,7 @@ static bool CAN_Sniffer_StartChannel(CAN_SnifferChannel *ctx)
 
   ctx->hfdcan->Instance->IR = FDCAN_IR_RF0L;
 
-  return
+  ctx->started =
       (HAL_FDCAN_ConfigGlobalFilter(
           ctx->hfdcan,
           FDCAN_ACCEPT_IN_RX_FIFO0,
@@ -271,6 +272,7 @@ static bool CAN_Sniffer_StartChannel(CAN_SnifferChannel *ctx)
       (HAL_FDCAN_EnableTimestampCounter(
           ctx->hfdcan, FDCAN_TIMESTAMP_INTERNAL) == HAL_OK) &&
       (HAL_FDCAN_Start(ctx->hfdcan) == HAL_OK);
+  return ctx->started;
 }
 
 void CAN_Sniffer_Init(void)
@@ -326,11 +328,17 @@ void CAN_Sniffer_Init(void)
     Error_Handler();
   }
 
+#if BA2_CAN_HOST_CONTROLLED
+  /* gs_usb (SocketCAN): the host sets the bit timing and starts each
+   * channel with "ip link set canX up"; until then both stay stopped. */
+  Console_Printf("Start       : by the USB host (gs_usb / SocketCAN)\r\n");
+#else
   if (!CAN_Sniffer_StartChannel(&channels[0]) ||
       !CAN_Sniffer_StartChannel(&channels[1]))
   {
     Error_Handler();
   }
+#endif
 }
 
 static void CAN_Sniffer_ProcessChannel(CAN_SnifferChannel *ctx)
@@ -345,7 +353,7 @@ static void CAN_Sniffer_ProcessChannel(CAN_SnifferChannel *ctx)
   uint32_t frames_to_drain;
   bool buffer_full;
 
-  if (!ctx->enabled)
+  if (!ctx->enabled || !ctx->started)
   {
     return;
   }
@@ -566,4 +574,141 @@ uint64_t CAN_Sniffer_GetCaptureCycles(void)
 uint32_t CAN_Sniffer_GetMeasuredFrames(void)
 {
   return capture_measured_frames;
+}
+
+/* ---------------------------------------------------------------------------
+ * Runtime control for the gs_usb (SocketCAN) host interface, ported from
+ * BA1 USB_test. Channels are numbered as above (CAN_SNIFFER_CHANNEL_1/_2).
+ * Every call stops the channel first; CAN_Sniffer_StartChannelListenOnly()
+ * restarts it. The controller always stays in bus-monitoring mode (no ACK,
+ * no TX), which is what Linux "listen-only on" asks for.
+ * ------------------------------------------------------------------------- */
+
+static bool CAN_Sniffer_StopHardware(CAN_SnifferChannel *ctx)
+{
+  if (ctx->started)
+  {
+    if (HAL_FDCAN_Stop(ctx->hfdcan) != HAL_OK)
+    {
+      return false;
+    }
+    ctx->started = false;
+  }
+  return true;
+}
+
+static CAN_SnifferChannel *CAN_Sniffer_GetEnabledChannel(uint8_t channel)
+{
+  CAN_SnifferChannel *ctx = CAN_Sniffer_GetChannel(channel);
+
+  return ((ctx != NULL) && ctx->enabled) ? ctx : NULL;
+}
+
+bool CAN_Sniffer_IsChannelAvailable(uint8_t channel)
+{
+  return CAN_Sniffer_GetEnabledChannel(channel) != NULL;
+}
+
+bool CAN_Sniffer_IsChannelStarted(uint8_t channel)
+{
+  CAN_SnifferChannel *ctx = CAN_Sniffer_GetEnabledChannel(channel);
+
+  return (ctx != NULL) && ctx->started;
+}
+
+uint32_t CAN_Sniffer_GetKernelClockHz(void)
+{
+  return HAL_RCCEx_GetPeriphCLKFreq(RCC_PERIPHCLK_FDCAN);
+}
+
+bool CAN_Sniffer_SetBitTimingChannel(uint8_t channel,
+                                     uint32_t prop_seg,
+                                     uint32_t phase_seg1,
+                                     uint32_t phase_seg2,
+                                     uint32_t sjw,
+                                     uint32_t brp)
+{
+  CAN_SnifferChannel *ctx = CAN_Sniffer_GetEnabledChannel(channel);
+  uint32_t time_seg1 = prop_seg + phase_seg1;
+
+  if ((ctx == NULL) ||
+      (prop_seg > 256U) || (phase_seg1 > 256U) ||
+      (time_seg1 < 1U) || (time_seg1 > 256U) ||
+      (phase_seg2 < 1U) || (phase_seg2 > 128U) ||
+      (sjw < 1U) || (sjw > 128U) || (sjw > phase_seg2) ||
+      (brp < 1U) || (brp > 512U) ||
+      !CAN_Sniffer_StopHardware(ctx))
+  {
+    return false;
+  }
+
+  ctx->hfdcan->Init.NominalPrescaler = brp;
+  ctx->hfdcan->Init.NominalSyncJumpWidth = sjw;
+  ctx->hfdcan->Init.NominalTimeSeg1 = time_seg1;
+  ctx->hfdcan->Init.NominalTimeSeg2 = phase_seg2;
+  return HAL_FDCAN_Init(ctx->hfdcan) == HAL_OK;
+}
+
+bool CAN_Sniffer_SetDataBitTimingChannel(uint8_t channel,
+                                         uint32_t prop_seg,
+                                         uint32_t phase_seg1,
+                                         uint32_t phase_seg2,
+                                         uint32_t sjw,
+                                         uint32_t brp)
+{
+  CAN_SnifferChannel *ctx = CAN_Sniffer_GetEnabledChannel(channel);
+  uint32_t time_seg1 = prop_seg + phase_seg1;
+
+  if ((ctx == NULL) ||
+      (prop_seg > 32U) || (phase_seg1 > 32U) ||
+      (time_seg1 < 1U) || (time_seg1 > 32U) ||
+      (phase_seg2 < 1U) || (phase_seg2 > 16U) ||
+      (sjw < 1U) || (sjw > 16U) || (sjw > phase_seg2) ||
+      (brp < 1U) || (brp > 32U) ||
+      !CAN_Sniffer_StopHardware(ctx))
+  {
+    return false;
+  }
+
+  ctx->hfdcan->Init.DataPrescaler = brp;
+  ctx->hfdcan->Init.DataSyncJumpWidth = sjw;
+  ctx->hfdcan->Init.DataTimeSeg1 = time_seg1;
+  ctx->hfdcan->Init.DataTimeSeg2 = phase_seg2;
+  return HAL_FDCAN_Init(ctx->hfdcan) == HAL_OK;
+}
+
+bool CAN_Sniffer_StartChannelListenOnly(uint8_t channel, bool can_fd)
+{
+  CAN_SnifferChannel *ctx = CAN_Sniffer_GetEnabledChannel(channel);
+
+  if ((ctx == NULL) || !CAN_Sniffer_StopHardware(ctx))
+  {
+    return false;
+  }
+
+  ctx->fifo_lost_events = 0U;
+  ctx->max_fifo_fill = 0U;
+  ctx->hfdcan->Init.FrameFormat =
+      can_fd ? FDCAN_FRAME_FD_BRS : FDCAN_FRAME_CLASSIC;
+  ctx->hfdcan->Init.Mode = FDCAN_MODE_BUS_MONITORING;
+
+  return (HAL_FDCAN_Init(ctx->hfdcan) == HAL_OK) &&
+         CAN_Sniffer_StartChannel(ctx);
+}
+
+void CAN_Sniffer_StopChannel(uint8_t channel)
+{
+  CAN_SnifferChannel *ctx = CAN_Sniffer_GetEnabledChannel(channel);
+
+  if (ctx != NULL)
+  {
+    (void)CAN_Sniffer_StopHardware(ctx);
+  }
+}
+
+void CAN_Sniffer_StopAll(void)
+{
+  CAN_Sniffer_StopChannel(CAN_SNIFFER_CHANNEL_1);
+  CAN_Sniffer_StopChannel(CAN_SNIFFER_CHANNEL_2);
+  CAN_CaptureBuffer_Clear();
 }

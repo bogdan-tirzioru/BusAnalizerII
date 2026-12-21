@@ -19,6 +19,10 @@
 #   HIL_CANGEN_STOP    command sent after the capture ['0' = pause traffic]
 #   HIL_USB_SECONDS    combined profile: USB CDC echo length, run while the
 #                      CAN capture is going on                  [15]
+#                      (socketcan profile: length of the SocketCAN receive)
+#   HIL_CAN_BITRATE    socketcan profile: nominal bit rate         [1000000]
+#   HIL_CAN_DBITRATE   socketcan profile: data bit rate            [2000000]
+#   HIL_IP_CMD         socketcan profile: how to run ip link   [sudo -n ip]
 #   HIL_LOCK_FILE                                   [/tmp/busanalizer-hil.lock]
 #   HIL_LOCK_WAIT      seconds to wait for the lock            [900]
 #   JLINK_*, STOP_GDB_SERVER: see flash_jlink.sh
@@ -38,6 +42,8 @@ HIL_CANGEN_STOP="${HIL_CANGEN_STOP:-0}"
 HIL_LOCK_FILE="${HIL_LOCK_FILE:-/tmp/busanalizer-hil.lock}"
 HIL_LOCK_WAIT="${HIL_LOCK_WAIT:-900}"
 HIL_USB_SECONDS="${HIL_USB_SECONDS:-15}"
+HIL_CAN_BITRATE="${HIL_CAN_BITRATE:-1000000}"
+HIL_CAN_DBITRATE="${HIL_CAN_DBITRATE:-2000000}"
 
 rules="$here/expect/${HIL_PROFILE}.rules"
 mkdir -p "$out"
@@ -150,6 +156,14 @@ if [[ "$HIL_PROFILE" == combined ]]; then
   python3 -I "$here/usb_cdc_check.py" --wait 20 --seconds "$HIL_USB_SECONDS" \
     --out "$out/usb-cdc.txt" > "$out/usb-cdc.stdout" 2>&1 &
   usb_pid=$!
+elif [[ "$HIL_PROFILE" == socketcan ]]; then
+  # Linux brings the BA2 gs_usb interfaces up (listen-only) and counts the
+  # generator frames on them while the console capture runs.
+  echo "Starting host-side SocketCAN receive (${HIL_USB_SECONDS}s) during the capture..."
+  python3 -I "$here/socketcan_check.py" --wait 20 --seconds "$HIL_USB_SECONDS" \
+    --bitrate "$HIL_CAN_BITRATE" --dbitrate "$HIL_CAN_DBITRATE" \
+    --out "$out/socketcan.txt" > "$out/socketcan.stdout" 2>&1 &
+  usb_pid=$!
 fi
 
 echo "Capturing console for up to ${HIL_SECONDS}s..."
@@ -187,6 +201,16 @@ elif [[ "$HIL_PROFILE" == combined ]]; then
     tail -n 2 "$out/usb-cdc.txt" >> "$out/hil-summary.txt"
   else
     echo "USB CDC RESULT: FAIL (no result file)" >> "$out/hil-summary.txt"
+    (( rc == 0 )) && rc=1
+  fi
+elif [[ "$HIL_PROFILE" == socketcan ]]; then
+  echo "----- socketcan (during capture) -----"
+  cat "$out/socketcan.stdout" 2>/dev/null
+  (( rc == 0 )) && rc=$usb_rc
+  if [[ -s "$out/socketcan.txt" ]]; then
+    grep -E '^can|RESULT' "$out/socketcan.txt" >> "$out/hil-summary.txt"
+  else
+    echo "SOCKETCAN RESULT: FAIL (no result file)" >> "$out/hil-summary.txt"
     (( rc == 0 )) && rc=1
   fi
 fi
