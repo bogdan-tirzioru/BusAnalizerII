@@ -119,7 +119,7 @@ void Error_Handler(void);
 /* Clock source and LSE drive are set in CubeMX (HSE 8 MHz Q3, LSE Q2 with
  * drive High: Q2 only started when touched with Low, board #1 2026-12-17). */
 #ifndef BA2_ENABLE_USB
-#define BA2_ENABLE_USB       0  /* USB HS device (USB3300 ULPI PHY)      */
+#define BA2_ENABLE_USB       1  /* USB HS device (USB3300 ULPI PHY)      */
 #endif
 
 /*

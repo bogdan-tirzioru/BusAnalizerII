@@ -80,11 +80,11 @@ static void USB_ExternalPhyReset(void)
   gpio.Speed = GPIO_SPEED_FREQ_LOW;
   HAL_GPIO_Init(GPIOC, &gpio);
 
-  printf("USB PHY: PD8 RESET asserted, STP high; startup guard 10 ms\r\n");
+  Console_Printf("USB PHY: PD8 RESET asserted, STP high; startup guard 10 ms\r\n");
   HAL_Delay(10U);
   HAL_GPIO_WritePin(USB_PH_RESET_GPIO_Port, USB_PH_RESET_Pin, GPIO_PIN_RESET);
   HAL_Delay(1U); /* Keep STP and data inputs stable after RESET release. */
-  printf("USB PHY: PD8 RESET released low; recovery guard 1 ms complete\r\n");
+  Console_Printf("USB PHY: PD8 RESET released low; recovery guard 1 ms complete\r\n");
 }
 
 /* Keep the current attach sequence until its role in enumeration is verified. */
@@ -92,14 +92,40 @@ static void USB_DiagReconnect(void)
 {
   if (HAL_PCD_DevDisconnect(&hpcd_USB_OTG_HS) != HAL_OK)
   {
-    printf("USB: disconnect failed\r\n");
+    Console_Printf("USB: disconnect failed\r\n");
     return;
   }
   HAL_Delay(100U);
   if (HAL_PCD_DevConnect(&hpcd_USB_OTG_HS) != HAL_OK)
   {
-    printf("USB: reconnect failed\r\n");
+    Console_Printf("USB: reconnect failed\r\n");
   }
+}
+
+/* Report USB device state changes on the console (call about once a second). */
+void USB_Device_ReportState(void)
+{
+  static uint8_t last_state = 0xFFU;
+  uint8_t state = hUsbDeviceHS.dev_state;
+
+  if (state == last_state)
+  {
+    return;
+  }
+  last_state = state;
+
+  const char *name = "unknown";
+  switch (state)
+  {
+    case USBD_STATE_DEFAULT:    name = "default (no host reset yet)"; break;
+    case USBD_STATE_ADDRESSED:  name = "addressed"; break;
+    case USBD_STATE_CONFIGURED: name = "configured"; break;
+    case USBD_STATE_SUSPENDED:  name = "suspended"; break;
+    default: break;
+  }
+  Console_Printf("USB state: %s, speed=%s\r\n", name,
+                 (hUsbDeviceHS.dev_speed == USBD_SPEED_HIGH) ? "HS" :
+                 (hUsbDeviceHS.dev_speed == USBD_SPEED_FULL) ? "FS" : "other");
 }
 
 /* USER CODE END 1 */
@@ -115,11 +141,11 @@ void MX_USB_DEVICE_Init(void)
   return; /* feature switch off (main.h) */
 #endif
   /*
-   * USB bring-up diagnostics need printf() before the USB stack starts.
+   * USB bring-up diagnostics need Console_Printf() before the USB stack starts.
    * USART1 and its DMA are already initialized by main() at this point.
    */
   Console_Init(&huart1);
-  printf("USB: starting HS/ULPI initialization\r\n");
+  Console_Printf("USB: starting HS/ULPI initialization\r\n");
 
   /*
    * STM32H735 PC2_C and PC3_C reach the digital PC2/PC3 functions through
@@ -131,7 +157,7 @@ void MX_USB_DEVICE_Init(void)
   __HAL_RCC_SYSCFG_CLK_ENABLE();
   HAL_SYSCFG_AnalogSwitchConfig(SYSCFG_SWITCH_PC2, SYSCFG_SWITCH_PC2_CLOSE);
   HAL_SYSCFG_AnalogSwitchConfig(SYSCFG_SWITCH_PC3, SYSCFG_SWITCH_PC3_CLOSE);
-  printf("USB: PC2_C/PC3_C analog switches forced closed, PMCR=0x%08lX\r\n",
+  Console_Printf("USB: PC2_C/PC3_C analog switches forced closed, PMCR=0x%08lX\r\n",
          (unsigned long)SYSCFG->PMCR);
 
   USB_ExternalPhyReset();
@@ -160,7 +186,7 @@ void MX_USB_DEVICE_Init(void)
   HAL_PWREx_EnableUSBVoltageDetector();
   HAL_Delay(100U); /* Preserve pre-reconnect timing pending A/B tests. */
   USB_DiagReconnect();
-  printf("USB: HS/ULPI initialization complete\r\n");
+  Console_Printf("USB: HS/ULPI initialization complete\r\n");
 
   /* USER CODE END USB_DEVICE_Init_PostTreatment */
 }

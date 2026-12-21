@@ -211,6 +211,9 @@ int main(void)
       if ((now - can_stats_tick) >= 1000U)
       {
           can_stats_tick = now;
+#if BA2_ENABLE_USB
+          USB_Device_ReportState();
+#endif
           uint64_t total_capture_cycles =
               CAN_Sniffer_GetCaptureCycles();
 

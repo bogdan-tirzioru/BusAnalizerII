@@ -13,7 +13,7 @@ pipeline {
            description: 'Git branch pattern or refs/tags/<tag>')
     booleanParam(name: 'RUN_HIL', defaultValue: false,
            description: 'After the build, flash the board with J-Link, capture its console and check it (hil/README.md)')
-    choice(name: 'HIL_PROFILE', choices: ['hyperram', 'boot', 'can'],
+    choice(name: 'HIL_PROFILE', choices: ['hyperram', 'boot', 'can', 'usb'],
            description: 'Pass/fail rules: hil/expect/<profile>.rules')
     string(name: 'HIL_SECONDS', defaultValue: '30',
            description: 'Console capture length in seconds (a profile may stop earlier)')
