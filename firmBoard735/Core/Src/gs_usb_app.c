@@ -1,0 +1,332 @@
+/*
+ * gs_usb (SocketCAN) application layer, ported from BA1 BusAnalizer/USB_test
+ * (Core/Src/gs_usb_app.c). See gs_usb_app.h for the channel mapping.
+ */
+#include "gs_usb_app.h"
+
+#include "main.h"
+#include "can_capture_buffer.h"
+#include "can_sniffer.h"
+#include "console.h"
+#include "gs_usb_stats.h"
+#include "usb_device.h"
+#include "usbd_gs_usb.h"
+
+#include <string.h>
+
+extern USBD_HandleTypeDef hUsbDeviceHS;
+
+#if BA2_ENABLE_CAN_ISO
+#define GS_APP_CHANNELS 2U
+#else
+#define GS_APP_CHANNELS 1U
+#endif
+
+/* Control requests from the USB interrupt, applied in the main loop. */
+#define GS_APP_CTRL_QUEUE 8U
+
+typedef struct
+{
+  uint8_t request;
+  uint8_t channel;
+  uint8_t data[sizeof(GS_USB_BitTiming)];
+} GS_App_Control;
+
+static GS_App_Control ctrl_queue[GS_APP_CTRL_QUEUE];
+static volatile uint32_t ctrl_head;
+static volatile uint32_t ctrl_tail;
+static volatile uint32_t ctrl_overflows;
+static volatile uint8_t stop_all_requested;
+
+__ALIGN_BEGIN static GS_USB_HostFrame tx_frames[2] __ALIGN_END;
+static uint8_t tx_fill_index;
+static uint32_t last_log_ms;
+static uint32_t last_logged_frames[GS_APP_CHANNELS];
+static uint8_t was_configured;
+
+static const char *const channel_names[2] = { "J4", "J5" };
+
+/* gs_usb channel -> sniffer channel */
+static uint8_t GS_App_SnifferChannel(uint8_t gs_channel)
+{
+  return (gs_channel == 0U) ? CAN_SNIFFER_CHANNEL_2 : CAN_SNIFFER_CHANNEL_1;
+}
+
+uint8_t GS_USB_App_ChannelCount(void)
+{
+  return (uint8_t)GS_APP_CHANNELS;
+}
+
+bool GS_USB_App_QueueControl(uint8_t request, uint8_t channel,
+                             const uint8_t *data, uint16_t length)
+{
+  GS_App_Control *slot;
+
+  if ((channel >= GS_APP_CHANNELS) || (length > sizeof(slot->data)))
+  {
+    return false;
+  }
+
+  if (request == GS_USB_BREQ_MODE)
+  {
+    GS_USB_Mode mode;
+    (void)memcpy(&mode, data, sizeof(mode));
+    /* Analyzer: refuse to start unless Linux asked for listen-only. */
+    if ((mode.mode == GS_CAN_MODE_START) &&
+        ((mode.flags & GS_CAN_MODE_LISTEN_ONLY) == 0U))
+    {
+      return false;
+    }
+    if ((mode.mode != GS_CAN_MODE_START) && (mode.mode != GS_CAN_MODE_RESET))
+    {
+      return false;
+    }
+  }
+  else if ((request != GS_USB_BREQ_BITTIMING) &&
+           (request != GS_USB_BREQ_DATA_BITTIMING))
+  {
+    return false;
+  }
+
+  if ((ctrl_head - ctrl_tail) >= GS_APP_CTRL_QUEUE)
+  {
+    ctrl_overflows++;
+    return false;
+  }
+
+  slot = &ctrl_queue[ctrl_head % GS_APP_CTRL_QUEUE];
+  slot->request = request;
+  slot->channel = channel;
+  (void)memcpy(slot->data, data, length);
+  __DMB();
+  ctrl_head++;
+  return true;
+}
+
+void GS_USB_App_RequestStopAll(void)
+{
+  stop_all_requested = 1U;
+}
+
+static void GS_App_ApplyControl(const GS_App_Control *ctrl)
+{
+  uint8_t sniffer_channel = GS_App_SnifferChannel(ctrl->channel);
+  const char *name = channel_names[ctrl->channel];
+  GS_USB_BitTiming timing;
+  GS_USB_Mode mode;
+  uint32_t tq;
+  bool ok;
+
+  if (ctrl->request == GS_USB_BREQ_MODE)
+  {
+    (void)memcpy(&mode, ctrl->data, sizeof(mode));
+    if (mode.mode == GS_CAN_MODE_RESET)
+    {
+      CAN_Sniffer_StopChannel(sniffer_channel);
+      Console_Printf("gs_usb ch%u (%s): stop\r\n",
+                     (unsigned)ctrl->channel, name);
+      return;
+    }
+    ok = CAN_Sniffer_StartChannelListenOnly(
+        sniffer_channel, (mode.flags & GS_CAN_MODE_FD) != 0U);
+    Console_Printf("gs_usb ch%u (%s): start listen-only %s %s\r\n",
+                   (unsigned)ctrl->channel, name,
+                   ((mode.flags & GS_CAN_MODE_FD) != 0U) ? "FD" : "classic",
+                   ok ? "OK" : "FAIL");
+    return;
+  }
+
+  (void)memcpy(&timing, ctrl->data, sizeof(timing));
+  if (ctrl->request == GS_USB_BREQ_BITTIMING)
+  {
+    ok = CAN_Sniffer_SetBitTimingChannel(sniffer_channel, timing.prop_seg,
+                                         timing.phase_seg1, timing.phase_seg2,
+                                         timing.sjw, timing.brp);
+  }
+  else
+  {
+    ok = CAN_Sniffer_SetDataBitTimingChannel(sniffer_channel, timing.prop_seg,
+                                             timing.phase_seg1,
+                                             timing.phase_seg2,
+                                             timing.sjw, timing.brp);
+  }
+  tq = 1U + timing.prop_seg + timing.phase_seg1 + timing.phase_seg2;
+  Console_Printf("gs_usb ch%u (%s): %s brp=%lu tseg1=%lu tseg2=%lu sjw=%lu "
+                 "-> %lu bit/s %s\r\n",
+                 (unsigned)ctrl->channel, name,
+                 (ctrl->request == GS_USB_BREQ_BITTIMING) ? "bittiming"
+                                                          : "data bittiming",
+                 (unsigned long)timing.brp,
+                 (unsigned long)(timing.prop_seg + timing.phase_seg1),
+                 (unsigned long)timing.phase_seg2,
+                 (unsigned long)timing.sjw,
+                 (unsigned long)((timing.brp != 0U) ?
+                     CAN_Sniffer_GetKernelClockHz() / (timing.brp * tq) : 0U),
+                 ok ? "OK" : "FAIL");
+}
+
+static void GS_App_ProcessControl(void)
+{
+  if (stop_all_requested != 0U)
+  {
+    stop_all_requested = 0U;
+    CAN_Sniffer_StopAll();
+  }
+
+  while (ctrl_tail != ctrl_head)
+  {
+    __DMB();
+    GS_App_ApplyControl(&ctrl_queue[ctrl_tail % GS_APP_CTRL_QUEUE]);
+    ctrl_tail++;
+  }
+}
+
+static uint32_t GS_USB_EncodeCanId(const CAN_SnifferFrame *frame)
+{
+  uint32_t can_id;
+
+  if ((frame->flags & CAN_FRAME_FLAG_EXTENDED) != 0U)
+  {
+    can_id = (frame->id & GS_CAN_EFF_MASK) | GS_CAN_EFF_FLAG;
+  }
+  else
+  {
+    can_id = frame->id & GS_CAN_SFF_MASK;
+  }
+
+  if ((frame->flags & CAN_FRAME_FLAG_RTR) != 0U)
+  {
+    can_id |= GS_CAN_RTR_FLAG;
+  }
+  return can_id;
+}
+
+void GS_USB_App_Init(void)
+{
+  (void)memset(tx_frames, 0, sizeof(tx_frames));
+  (void)memset(last_logged_frames, 0, sizeof(last_logged_frames));
+  tx_fill_index = 0U;
+  last_log_ms = HAL_GetTick();
+  was_configured = 0U;
+  Console_Printf("gs_usb      : SocketCAN, ch0 = J4%s, listen-only\r\n",
+                 (GS_APP_CHANNELS > 1U) ? ", ch1 = J5" : "");
+}
+
+static void GS_App_Log(uint32_t now)
+{
+  GS_USB_PerfStats usb_stats;
+  uint32_t frames[2] = { 0U, 0U };
+  uint32_t ch;
+
+  for (ch = 0U; ch < GS_APP_CHANNELS; ch++)
+  {
+    frames[ch] = CAN_Sniffer_GetChannelRxCount(GS_App_SnifferChannel((uint8_t)ch));
+  }
+  GS_USB_Stats_SnapshotAndReset(&usb_stats);
+
+  Console_Printf("GSUSB j4fps=%lu j5fps=%lu hi=%lu drop=%lu "
+                 "j4fifoLost=%lu j5fifoLost=%lu tx=%lu/%lu bytes=%lu idle=%lu "
+                 "gap=%luus ctrlOvf=%lu\r\n",
+                 (unsigned long)(frames[0] - last_logged_frames[0]),
+                 (unsigned long)((GS_APP_CHANNELS > 1U) ?
+                     (frames[1] - last_logged_frames[GS_APP_CHANNELS - 1U]) : 0U),
+                 (unsigned long)CAN_CaptureBuffer_GetAndResetHighWater(),
+                 (unsigned long)CAN_Sniffer_GetDroppedCount(),
+                 (unsigned long)CAN_Sniffer_GetChannelFifoLostEvents(CAN_SNIFFER_CHANNEL_2),
+                 (unsigned long)((GS_APP_CHANNELS > 1U) ?
+                     CAN_Sniffer_GetChannelFifoLostEvents(CAN_SNIFFER_CHANNEL_1) : 0U),
+                 (unsigned long)usb_stats.transfers_started,
+                 (unsigned long)usb_stats.transfers_completed,
+                 (unsigned long)usb_stats.bytes_completed,
+                 (unsigned long)usb_stats.endpoint_idle_events,
+                 (unsigned long)GS_USB_Stats_CyclesToMicroseconds(
+                     usb_stats.max_completion_gap_cycles),
+                 (unsigned long)ctrl_overflows);
+
+  for (ch = 0U; ch < GS_APP_CHANNELS; ch++)
+  {
+    last_logged_frames[ch] = frames[ch];
+  }
+  last_log_ms = now;
+}
+
+void GS_USB_App_Task(void)
+{
+  const CAN_SnifferFrame *frame;
+  uint32_t now = HAL_GetTick();
+
+  GS_App_ProcessControl();
+
+  if (hUsbDeviceHS.dev_state != USBD_STATE_CONFIGURED)
+  {
+    if (was_configured != 0U)
+    {
+      was_configured = 0U;
+      CAN_Sniffer_StopAll();
+      Console_Printf("gs_usb disconnected\r\n");
+    }
+    return;
+  }
+
+  if (was_configured == 0U)
+  {
+    was_configured = 1U;
+    last_log_ms = now;
+    Console_Printf("gs_usb configured; %u CAN channel(s) available\r\n",
+                   (unsigned)GS_APP_CHANNELS);
+  }
+
+  while ((USBD_GS_USB_TxSlotsAvailable(&hUsbDeviceHS) != 0U) &&
+         ((frame = CAN_CaptureBuffer_Peek()) != NULL))
+  {
+    GS_USB_HostFrame *tx_frame = &tx_frames[tx_fill_index];
+    uint32_t usb_length = GS_USB_CLASSIC_HOST_FRAME_SIZE;
+
+    tx_frame->echo_id = GS_HOST_FRAME_ECHO_ID_RX;
+    tx_frame->can_id = GS_USB_EncodeCanId(frame);
+    tx_frame->can_dlc = frame->dlc & 0x0FU;
+    tx_frame->channel =
+        ((frame->flags & CAN_FRAME_FLAG_CHANNEL_2) != 0U) ? 0U : 1U;
+    tx_frame->flags = 0U;
+    tx_frame->reserved = 0U;
+
+    if ((frame->flags & CAN_FRAME_FLAG_FD) != 0U)
+    {
+      tx_frame->flags |= GS_CAN_FLAG_FD;
+      usb_length = GS_USB_FD_HOST_FRAME_SIZE;
+
+      if ((frame->flags & CAN_FRAME_FLAG_BRS) != 0U)
+      {
+        tx_frame->flags |= GS_CAN_FLAG_BRS;
+      }
+      if ((frame->flags & CAN_FRAME_FLAG_ESI) != 0U)
+      {
+        tx_frame->flags |= GS_CAN_FLAG_ESI;
+      }
+    }
+
+    if ((frame->flags & CAN_FRAME_FLAG_RTR) == 0U)
+    {
+      (void)memcpy(tx_frame->data, frame->data,
+                   ((frame->flags & CAN_FRAME_FLAG_FD) != 0U) ? 64U : 8U);
+    }
+    else
+    {
+      (void)memset(tx_frame->data, 0, 8U);
+    }
+
+    if (USBD_GS_USB_Transmit(&hUsbDeviceHS,
+                             (uint8_t *)tx_frame,
+                             usb_length) != USBD_OK)
+    {
+      break;
+    }
+    CAN_CaptureBuffer_Release();
+    tx_fill_index ^= 1U;
+  }
+
+  if ((uint32_t)(now - last_log_ms) >= 1000U)
+  {
+    GS_App_Log(now);
+  }
+}

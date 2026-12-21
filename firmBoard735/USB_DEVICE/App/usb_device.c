@@ -28,6 +28,10 @@
 
 /* USER CODE BEGIN Includes */
 #include "main.h"
+#if BA2_USB_CLASS == BA2_USB_CLASS_GS_USB
+#include "usbd_gs_desc.h"
+#include "usbd_gs_usb.h"
+#endif
 #include <stdio.h>
 #include "console.h"
 /* USER CODE END Includes */
@@ -130,6 +134,41 @@ static void USB_DiagReconnect(void)
   }
 }
 
+/* Steps after USBD_Start(), shared by the CDC and gs_usb paths. */
+static void USB_FinishInit(void)
+{
+  HAL_PWREx_EnableUSBVoltageDetector();
+  HAL_Delay(100U); /* Preserve pre-reconnect timing pending A/B tests. */
+  USB_DiagReconnect();
+  Console_Printf("USB: HS/ULPI initialization complete\r\n");
+}
+
+#if BA2_USB_CLASS == BA2_USB_CLASS_GS_USB
+/*
+ * gs_usb (SocketCAN) class instead of the CubeMX CDC class. Called from
+ * USB_DEVICE_Init_PreTreatment, which then returns, so the generated CDC
+ * registration below never runs and CubeMX regeneration keeps this.
+ */
+static void USB_StartGsUsb(void)
+{
+  GS_USB_Desc_Init();
+  if (USBD_Init(&hUsbDeviceHS, &GS_USB_Desc, DEVICE_HS) != USBD_OK)
+  {
+    Error_Handler();
+  }
+  if (USBD_RegisterClass(&hUsbDeviceHS, &USBD_GS_USB) != USBD_OK)
+  {
+    Error_Handler();
+  }
+  if (USBD_Start(&hUsbDeviceHS) != USBD_OK)
+  {
+    Error_Handler();
+  }
+  Console_Printf("USB: class gs_usb (SocketCAN), 1209:2323\r\n");
+  USB_FinishInit();
+}
+#endif
+
 /* Report USB device state changes on the console (call about once a second). */
 void USB_Device_ReportState(void)
 {
@@ -191,6 +230,11 @@ void MX_USB_DEVICE_Init(void)
   USB_ExternalPhyReset();
   USB_CheckUlpiClock();
 
+#if BA2_USB_CLASS == BA2_USB_CLASS_GS_USB
+  USB_StartGsUsb();
+  return; /* skip the generated CDC class registration */
+#endif
+
   /* USER CODE END USB_DEVICE_Init_PreTreatment */
 
   /* Init Device Library, add supported class and start the library. */
@@ -212,10 +256,7 @@ void MX_USB_DEVICE_Init(void)
   }
 
   /* USER CODE BEGIN USB_DEVICE_Init_PostTreatment */
-  HAL_PWREx_EnableUSBVoltageDetector();
-  HAL_Delay(100U); /* Preserve pre-reconnect timing pending A/B tests. */
-  USB_DiagReconnect();
-  Console_Printf("USB: HS/ULPI initialization complete\r\n");
+  USB_FinishInit();
 
   /* USER CODE END USB_DEVICE_Init_PostTreatment */
 }

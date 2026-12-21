@@ -1,0 +1,26 @@
+# USB HS gs_usb (SocketCAN) on J4 and J5. Needs firmware with
+# BA2_USB_CLASS=BA2_USB_CLASS_GS_USB (default), BA2_ENABLE_CAN_ISO=1, the BA2
+# USB-C port cabled to the rig PC, the generator on the CAN bus and
+# HIL_CANGEN_CMDS set. run_hil.sh runs hil/socketcan_check.py during the
+# capture: it brings can0/can1 up from Linux (ip link, listen-only, bit
+# rates HIL_CAN_BITRATE / HIL_CAN_DBITRATE) and counts the frames there.
+order    USB: starting HS/ULPI initialization
+order    USB PHY: ULPI_CK \(PA5\) toggling
+order    USB: class gs_usb \(SocketCAN\)
+order    USB: HS/ULPI initialization complete
+require  BusAnalyzerII console ready
+require  Device ID\s*:\s*0x483
+require  Start\s*: by the USB host
+require  USB state: configured, speed=HS
+require  gs_usb configured
+require  gs_usb ch0 \(J4\): bittiming .* OK
+require  gs_usb ch0 \(J4\): start listen-only FD OK
+require  gs_usb ch1 \(J5\): start listen-only FD OK
+require  GSUSB j4fps=[1-9]\d* j5fps=[1-9]
+require  CAN rx=\d+
+forbid   \bFAIL
+forbid   STUCK
+forbid   GSUSB .*drop=[1-9]
+forbid   GSUSB .*fifoLost=[1-9]
+forbid   GSUSB .*ctrlOvf=[1-9]
+forbid   (?i)hardfault|error_handler|assert_failed|Wrong parameters

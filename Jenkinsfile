@@ -13,14 +13,18 @@ pipeline {
            description: 'Git branch pattern or refs/tags/<tag>')
     booleanParam(name: 'RUN_HIL', defaultValue: false,
            description: 'After the build, flash the board with J-Link, capture its console and check it (hil/README.md)')
-    choice(name: 'HIL_PROFILE', choices: ['hyperram', 'boot', 'can', 'can_iso', 'usb', 'combined'],
+    choice(name: 'HIL_PROFILE', choices: ['hyperram', 'boot', 'can', 'can_iso', 'usb', 'combined', 'socketcan'],
            description: 'Pass/fail rules: hil/expect/<profile>.rules')
     string(name: 'HIL_SECONDS', defaultValue: '30',
            description: 'Console capture length in seconds (a profile may stop earlier)')
     text(name: 'HIL_CANGEN_CMDS', defaultValue: '',
            description: 'generator_CAN commands sent before flashing, one per line, e.g. "can fd 1m 2m" then "50". Empty: CAN generator not used')
     string(name: 'HIL_USB_SECONDS', defaultValue: '15',
-           description: 'combined profile: length of the USB CDC echo run during the CAN capture')
+           description: 'combined / socketcan profile: length of the USB CDC echo or SocketCAN receive run during the capture')
+    string(name: 'HIL_CAN_BITRATE', defaultValue: '1000000',
+           description: 'socketcan profile: nominal bit rate set from Linux (ip link)')
+    string(name: 'HIL_CAN_DBITRATE', defaultValue: '2000000',
+           description: 'socketcan profile: data bit rate set from Linux (ip link)')
     string(name: 'JLINK_SERIAL', defaultValue: '269304348',
            description: 'J-Link probe serial number (empty: the only probe connected)')
     string(name: 'HIL_CONSOLE_PORT', defaultValue: '/dev/serial/by-id/usb-FTDI_FT232R_USB_UART_A50285BI-if00-port0',
@@ -107,6 +111,8 @@ sha256sum "$elf" | tee firmware.sha256
             "HIL_SECONDS=${params.HIL_SECONDS ?: '30'}",
             "HIL_CANGEN_CMDS=${params.HIL_CANGEN_CMDS ?: ''}",
             "HIL_USB_SECONDS=${params.HIL_USB_SECONDS ?: '15'}",
+            "HIL_CAN_BITRATE=${params.HIL_CAN_BITRATE ?: '1000000'}",
+            "HIL_CAN_DBITRATE=${params.HIL_CAN_DBITRATE ?: '2000000'}",
             "JLINK_SERIAL=${params.JLINK_SERIAL ?: ''}",
             "HIL_CONSOLE_PORT=${params.HIL_CONSOLE_PORT ?: '/dev/serial/by-id/usb-FTDI_FT232R_USB_UART_A50285BI-if00-port0'}",
             "HIL_CANGEN_PORT=${params.HIL_CANGEN_PORT ?: '/dev/serial/by-path/pci-0000:02:00.0-usb-0:8.3:1.0-port0'}",
