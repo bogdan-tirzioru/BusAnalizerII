@@ -58,8 +58,37 @@ case "${image,,}" in
   *)     load="loadfile \"$image\"" ;;
 esac
 
+# JLinkExe leaves a forked copy of itself behind (orphaned, sleeping) after
+# every run; on ghita-desktop dozens piled up. Each copy carries its command
+# file's mktemp name, so it can be found and stopped.
+jlink_leftovers() {  # $1: regex for the -CommandFile path
+  pgrep -u "$(id -u)" -f -- "JLinkExe .*-CommandFile $1" 2>/dev/null || true
+}
+kill_leftovers() {  # $1: regex; $2: 'orphans' = only those whose parent is init
+  local pid
+  for pid in $(jlink_leftovers "$1"); do
+    [[ "$pid" == "$$" ]] && continue
+    if [[ "${2:-}" == orphans ]]; then
+      [[ "$(ps -o ppid= -p "$pid" 2>/dev/null | tr -d ' ')" == 1 ]] || continue
+    fi
+    kill "$pid" 2>/dev/null || true
+  done
+}
+# Old leftovers of earlier flashes (any run of this script, orphaned only, so
+# a flash still running elsewhere is not touched).
+stale=$(for p in $(jlink_leftovers '/tmp/tmp\.[A-Za-z0-9]+\.jlink'); do
+          [[ "$(ps -o ppid= -p "$p" 2>/dev/null | tr -d ' ')" == 1 ]] && echo "$p"; done | wc -l)
+if (( stale > 0 )); then
+  echo "Stopping $stale leftover JLinkExe process(es) from earlier flashes"
+  kill_leftovers '/tmp/tmp\.[A-Za-z0-9]+\.jlink' orphans
+fi
+
 script="$(mktemp --suffix=.jlink)"
-trap 'rm -f "$script"' EXIT
+cleanup() {
+  kill_leftovers "$(printf '%s' "$script" | sed 's/[.]/\\./g')"
+  rm -f "$script"
+}
+trap cleanup EXIT
 cat >"$script" <<EOF
 r
 h
