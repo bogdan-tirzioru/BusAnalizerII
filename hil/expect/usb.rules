@@ -1,10 +1,17 @@
 # USB HS CDC (USB3300 ULPI PHY) bring-up. Needs firmware built with
 # BA2_ENABLE_USB=1 and the BA2 USB-C port cabled to the rig PC.
+# MX_USB_DEVICE_Init() runs before the boot banner, so the USB lines are
+# checked on their own and the boot lines with 'require', not 'order'.
 # The host-side echo test (hil/usb_cdc_check.py) runs after the capture.
-include  boot.rules
 order    USB: starting HS/ULPI initialization
 order    USB PHY: PD8 RESET released low
+order    USB PHY: ULPI_CK \(PA5\) toggling
 order    USB: HS/ULPI initialization complete
+require  BusAnalyzerII console ready
+require  Device ID\s*:\s*0x483
 require  USB state: configured, speed=HS
-# End as soon as the host has configured the device.
-stop     USB state: configured
+require  CAN rx=\d+
+forbid   \bFAIL
+forbid   STUCK
+forbid   (?i)hardfault|error_handler|assert_failed|Wrong parameters
+# No 'stop' line: the capture runs for HIL_SECONDS, enough for enumeration.

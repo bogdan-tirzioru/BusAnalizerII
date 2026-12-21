@@ -87,6 +87,34 @@ static void USB_ExternalPhyReset(void)
   Console_Printf("USB PHY: PD8 RESET released low; recovery guard 1 ms complete\r\n");
 }
 
+/*
+ * Bring-up check: is the USB3300 60 MHz CLKOUT reaching PA5 (ULPI_CK)?
+ * PA5 is read as a plain input before HAL_PCD_MspInit() switches it to AF10.
+ * Reads are far slower than 60 MHz, so a running clock gives a random mix of
+ * 0 and 1; a missing clock gives all 0 or all 1. Without this clock the OTG
+ * core soft reset never finishes and HAL_PCD_Init() fails.
+ */
+static void USB_CheckUlpiClock(void)
+{
+  GPIO_InitTypeDef gpio = {0};
+  uint32_t ones = 0U;
+  const uint32_t samples = 4096U;
+
+  __HAL_RCC_GPIOA_CLK_ENABLE();
+  gpio.Pin = GPIO_PIN_5;
+  gpio.Mode = GPIO_MODE_INPUT;
+  gpio.Pull = GPIO_NOPULL;
+  HAL_GPIO_Init(GPIOA, &gpio);
+  for (uint32_t i = 0U; i < samples; i++)
+  {
+    ones += (GPIOA->IDR >> 5) & 1U;
+  }
+  Console_Printf("USB PHY: ULPI_CK (PA5) %s, %lu of %lu samples high\r\n",
+                 (ones == 0U || ones == samples) ? "STUCK - no 60 MHz clock from USB3300"
+                                                 : "toggling",
+                 (unsigned long)ones, (unsigned long)samples);
+}
+
 /* Keep the current attach sequence until its role in enumeration is verified. */
 static void USB_DiagReconnect(void)
 {
@@ -161,6 +189,7 @@ void MX_USB_DEVICE_Init(void)
          (unsigned long)SYSCFG->PMCR);
 
   USB_ExternalPhyReset();
+  USB_CheckUlpiClock();
 
   /* USER CODE END USB_DEVICE_Init_PreTreatment */
 

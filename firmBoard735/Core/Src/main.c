@@ -761,7 +761,21 @@ void Error_Handler(void)
 {
   /* USER CODE BEGIN Error_Handler_Debug */
   /* User can add his own implementation to report the HAL error return state */
+  void *caller = __builtin_return_address(0);
   __disable_irq();
+  /* Polled print so a stop here is visible on the SV1 console. */
+  if (huart1.Instance != NULL)
+  {
+    char text[64];
+    int length = snprintf(text, sizeof(text),
+                          "\r\nERROR: Error_Handler called from 0x%08lX\r\n",
+                          (unsigned long)(uintptr_t)caller);
+    (void)HAL_UART_AbortTransmit(&huart1);
+    if (length > 0)
+    {
+      (void)HAL_UART_Transmit(&huart1, (uint8_t *)text, (uint16_t)length, 100U);
+    }
+  }
   while (1)
   {
   }
