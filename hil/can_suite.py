@@ -239,14 +239,15 @@ def decode(buf):
     if can_id & CAN_RTR_FLAG:
         kind = "remote"
     return Frame(can_id & (0x1FFFFFFF if ext else 0x7FF), ext, kind,
-                 bytes(buf[8:8 + length])), False
+                 bytes(buf[8:8 + length]),
+                 kind in ("fd", "brs") and bool(flags & 0x02)), False
 
 
 class Result:
     def __init__(self, plan, raw, silent=False):
         self.plan, self.silent = plan, silent
         self.received = {}   # counter -> time
-        self.wrong = self.repeated = self.errors = 0
+        self.wrong = self.repeated = self.errors = self.passive = 0
         self.example = ""
         expected = 0
         for stamp, buf in raw:
@@ -268,6 +269,7 @@ class Result:
                                         f"{frame.data[:12].hex(' ')}")
                 continue
             self.received[counter] = stamp
+            self.passive += frame.esi and not plan.frame(counter).esi
             expected = counter + 1
         self.missing = plan.count - len(self.received)
         if silent:
@@ -369,7 +371,9 @@ def run_scenario(s, gen, ifaces, ip):
         else:
             v = {k: int(x) for k, x in re.findall(r"(\w+)=(\d+)", done)}
             clean = (v.get("sent") == v.get("rx") == plan.count
-                     and not any(x for k, x in v.items() if k not in ("sent", "rx")))
+                     and v.get("disturbed", 0) == plan.disturbed()
+                     and not any(x for k, x in v.items()
+                                 if k not in ("sent", "rx", "disturbed")))
             verdict = "" if clean else done
         drops = {r.channel: r.new_drops() for r in receivers}
         return verdict, {r.channel: Result(plan, r.raw, r.channel in s.silent)
@@ -461,7 +465,12 @@ def main():
                 log(f"     known fault: {KNOWN_FAULT['text']}")
             if verdict:
                 log(f"     generator or bus fault: {verdict}")
+            if s.plan.disturbed():
+                log(f"     {s.plan.disturbed()} frames destroyed on purpose and sent again")
             for c, r in results.items():
+                if r.passive:
+                    log(f"     {CHANNEL[c]}: {r.passive} frames while the generator "
+                        "was error passive")
                 if r.ok and not drops[c]:
                     continue
                 log(f"     {CHANNEL[c]}: missing={r.missing} "

@@ -1,0 +1,88 @@
+# The generator destroys chosen frames on the bus and then sends them again. BA2
+# must drop the broken ones and deliver every frame exactly once.
+# Needs generator firmware with 'disturb'.
+
+[one error]
+can fd 1m 5m
+rate 1000
+disturb 500 1
+count 1000
+
+[every 50th frame, FD 1M/5M]
+can fd 1m 5m
+rate 2000
+disturb 50
+count 6000
+
+[every 10th frame, FD 1M/5M]
+can fd 1m 5m
+rate 2000
+disturb 10
+count 6000
+
+[every 50th frame, full load]
+can fd 1m 5m
+100
+disturb 50
+count 14000
+
+[every 11th frame, all lengths and types, 11/29-bit]
+can fd 1m 5m
+id mix 100 13f
+len all
+frame mix
+rate 2000
+disturb 11
+count 6144
+
+[every 10th frame, FD 500k/2M]
+can fd 500k 2m
+rate 1000
+disturb 10
+count 3000
+
+[every 10th frame, FD without rate switch]
+can fd 1m 5m
+frame fd
+rate 1000
+disturb 10
+count 2000
+
+[every 10th frame, classic 1M]
+can classic 1m
+id 000 7ff
+len all
+rate 3000
+disturb 10
+count 9000
+
+[every 10th frame, classic 125k]
+can classic 125k
+rate 500
+disturb 10
+count 1000
+
+[every 10th frame, remote frames]
+can classic 500k
+frame remote
+id 100 1ff
+rate 1500
+disturb 10
+count 3072
+
+[20 errors in a row, then clean]
+can fd 1m 5m
+rate 1000
+disturb 1 20
+count 2000
+
+[every frame, generator goes bus-off]
+can fd 1m 5m
+rate 1000
+disturb 1 100
+count 2000
+
+[clean traffic after the errors]
+can fd 1m 5m
+100
+count 14000

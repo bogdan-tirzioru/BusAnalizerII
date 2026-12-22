@@ -130,7 +130,7 @@ and order. `HIL_CANGEN_CMDS` and `HIL_SECONDS` are not used.
 | Suite | What it covers | Time |
 | --- | --- | --- |
 | `smoke` | one short run of each kind of traffic | 1 min |
-| `full` | all suites below except `remote`, `limits` and `soak` | 14 min |
+| `full` | all suites below except `limits` and `soak` | 17 min |
 | `formats` | all lengths, frame types, 11 and 29-bit IDs, payload patterns at 1M/5M | 1 min |
 | `bitrates` | all 20 bit rate combinations at full load, longest frames | 2 min |
 | `bit_patterns` | payloads and IDs with many stuff bits or edges, 29-bit ID boundaries | 2 min |
@@ -139,7 +139,9 @@ and order. `HIL_CANGEN_CMDS` and `HIL_SECONDS` are not used.
 | `networks` | bit rates, IDs and lengths as on CANopen, J1939, diagnostics and car networks | 1 min |
 | `quiet_bus` | pauses from 1 ms to 1 s between frames, fixed and random | 3 min |
 | `reconfig` | bit rate and mode changes, one channel alone, wrong receiver settings and recovery | 1 min |
-| `remote` | remote frames alone and mixed with data frames; needs generator firmware with `frame remote`, so not part of `full` yet | 1 min |
+| `remote` | remote frames alone and mixed with data frames | 1 min |
+| `id_esi` | 11 and 29-bit IDs in turn, CAN FD frames marked error passive (ESI) | 1 min |
+| `bus_errors` | frames destroyed on purpose; BA2 must still deliver each frame exactly once | 1 min |
 | `limits` | short frames at the highest rate; may fail, shows where the limit is | 2 min |
 | `soak` | long runs, over a million frames | 13 min |
 
@@ -158,8 +160,8 @@ Not covered, because the hardware or firmware can't do it:
 | CAN case | Why |
 | --- | --- |
 | BA2 sending, acknowledging, arbitration against other nodes | BA2 is receive-only, and the generator is the only sender |
-| ESI flag, 11 and 29-bit IDs mixed in one run | the generator firmware has no command for them |
-| Error frames, damaged frames, bus-off, short circuits | needs a sender or fixture that disturbs the bus; BA2 doesn't pass error frames to Linux either |
+| Error frames shown in Linux | BA2 counts bus errors but doesn't pass error frames on |
+| Short circuits, broken wires, wrong termination | needs a fixture on the bus |
 | Exact time stamps | BA2 sends none yet; Linux stamps frames on arrival |
 | Bit timing tolerance, sample point limits, data rates other than 1, 2, 4, 5M | the generator's bit timings are fixed |
 

@@ -1,7 +1,7 @@
 # Remote frames (RTR): a node asks for data, the frame itself carries none. They
 # exist only in classic CAN. Without data there is no frame counter, so frames
 # are told apart by the order of ID and length.
-# Needs generator firmware with 'frame remote'; not part of 'full' until then.
+# Needs generator firmware with 'frame remote'.
 
 [remote, all lengths, 11-bit IDs]
 can classic 1m

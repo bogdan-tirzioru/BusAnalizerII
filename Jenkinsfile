@@ -25,7 +25,7 @@ pipeline {
            description: 'socketcan profile: nominal bit rate set from Linux (ip link)')
     string(name: 'HIL_CAN_DBITRATE', defaultValue: '5000000',
            description: 'socketcan profile: data bit rate set from Linux (ip link)')
-    choice(name: 'HIL_CAN_SUITE', choices: ['smoke', 'full', 'quiet_bus', 'formats', 'bitrates', 'bit_patterns', 'rates_lengths', 'load', 'networks', 'reconfig', 'remote', 'limits', 'soak'],
+    choice(name: 'HIL_CAN_SUITE', choices: ['smoke', 'full', 'quiet_bus', 'formats', 'bitrates', 'bit_patterns', 'rates_lengths', 'load', 'networks', 'reconfig', 'remote', 'id_esi', 'bus_errors', 'limits', 'soak'],
            description: 'can_suite profile: scenarios in hil/suites/<name>.suite; HIL_CANGEN_CMDS and HIL_SECONDS are not used')
     choice(name: 'HIL_CAN_CHANNELS', choices: ['both', 'j4', 'j5'],
            description: 'can_suite profile: channels that must receive every frame')

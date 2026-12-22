@@ -35,14 +35,15 @@ def raw(frame):
     can_id = frame.id | (0x80000000 if frame.ext else 0)
     if frame.kind == "remote":
         can_id |= 0x40000000
-    size, flags = (8, 0) if frame.kind in ("classic", "remote") else (64, 4 | (frame.kind == "brs"))
+    size, flags = (8, 0) if frame.kind in ("classic", "remote") else (
+        64, 4 | (2 if frame.esi else 0) | (frame.kind == "brs"))
     return struct.pack("=IBB2x", can_id, len(frame.data), flags) + frame.data.ljust(size, b"\0")
 
 
 def firmware_row(f):
     data = f"R{len(f.data)}" if f.kind == "remote" else f.data.hex().upper()
     return (f"{f.id:X} {int(f.ext)} {int(f.kind in ('fd', 'brs'))} "
-            f"{int(f.kind == 'brs')} {data}")
+            f"{int(f.kind == 'brs')} {data}{' E' if f.esi else ''}")
 
 
 def test_against_firmware(binary):
@@ -51,6 +52,9 @@ def test_against_firmware(binary):
                      ["can fd 1m 5m", "len 5 48", "data random", "id ext 5 9"],
                      ["can fd 1m 5m", "frame remote", "id 100 1ff"],
                      ["can classic 1m", "len all", "frame mix", "id ext 0 9"],
+                     ["can fd 1m 5m", "len all", "frame mix", "esi mix", "id mix 0 3 1ffffff0"],
+                     ["can fd 1m 5m", "esi on", "id mix 100"],
+                     ["can classic 1m", "len all", "frame mix", "id mix 7f0 7ff"],
                      ["can classic 1m", "len all", "data aa", "id 1ffffff0 1fffffff"]):
         plan = make_plan(commands)
         args = ["classic"] if not plan.fd else []
@@ -70,7 +74,7 @@ def test_suites_against_firmware(binary):
     for path in glob.glob(f"{HERE}/suites/*.suite"):
         for s in can_suite.load_suite(path):
             args = ["classic"] if not s.plan.fd else []
-            what = [c for c in s.commands[1:] if c.split()[0] in ("id", "len", "frame", "data")]
+            what = [c for c in s.commands[1:] if c.split()[0] in ("id", "len", "frame", "data", "esi")]
             text = subprocess.run([binary, "frames", "300", *args, *what],
                                   check=True, capture_output=True, text=True).stdout
             for i, row in enumerate(text.splitlines()):
@@ -106,6 +110,24 @@ def test_result():
         r = can_suite.Result(plan, [f for n, f in enumerate(frames) if n not in lost])
         assert set(range(1000)) - set(r.received) == lost and not r.wrong
     print("lost, damaged and repeated frames are counted")
+
+
+def test_errors_on_purpose():
+    plan = make_plan(["can fd 1m 5m", "disturb 10 5", "count 100"])
+    assert plan.disturbed() == 5
+    assert make_plan(["can fd 1m 5m", "disturb 10", "count 100"]).disturbed() == 10
+
+    # A mark the generator set by itself is fine, a planned one must be there.
+    frames = [(0.0, raw(plan.frame(n)._replace(esi=n > 50))) for n in range(100)]
+    r = can_suite.Result(plan, frames)
+    assert r.ok and r.passive == 49
+    plan = make_plan(["can fd 1m 5m", "esi mix", "count 100"])
+    frames = [(0.0, raw(plan.frame(n))) for n in range(100)]
+    r = can_suite.Result(plan, frames)
+    assert r.ok and not r.passive
+    frames[1] = (0.0, raw(plan.frame(1)._replace(esi=False)))
+    assert not can_suite.Result(plan, frames).ok
+    print("bus errors on purpose and error passive marks are judged correctly")
 
 
 def test_known_fault():
@@ -193,6 +215,7 @@ class FakeRig:
         tty.setraw(slave)
         self.port = os.ttyname(slave)
         self.plan = Plan()
+        self.disturbed = 0
         self.receivers = []
         threading.Thread(target=self.console, daemon=True).start()
 
@@ -224,7 +247,7 @@ class FakeRig:
                     continue
                 r.raw.append((i * gap, raw(self.plan.frame(i))))
         time.sleep(0.05)
-        self.say(f"GENDONE sent={n} rx={n} seqErr=0 idErr=0")
+        self.say(f"GENDONE sent={n} rx={n} seqErr=0 idErr=0 disturbed={self.disturbed}")
 
 
 def test_run():
@@ -262,11 +285,18 @@ def test_run():
         assert verdict == "", verdict
         assert results[0].ok == j4_ok and results[1].ok
         assert j4_ok or results[0].missing == 49
+    s = can_suite.Scenario("t", "t")
+    s.commands = ["can fd 1m 5m", "disturb 10", "count 50"]
+    s.plan = make_plan(s.commands)
+    for rig.disturbed, good in ((5, True), (4, False)):
+        verdict, _, _ = can_suite.run_scenario(s, gen, ifaces, [])
+        assert (verdict == "") == good
     print("a scenario runs end to end against a simulated rig")
 
 
 if __name__ == "__main__":
     test_result()
+    test_errors_on_purpose()
     test_known_fault()
     test_directives()
     test_suites()

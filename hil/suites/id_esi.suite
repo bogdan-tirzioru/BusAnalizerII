@@ -1,0 +1,75 @@
+# 11 and 29-bit IDs in turn on one bus, and CAN FD frames marked as coming from an
+# error passive sender (ESI bit).
+# Needs generator firmware with 'id mix' and 'esi'.
+
+[same value as 11 and 29-bit ID, classic]
+can classic 1m
+id mix 000 7ff
+rate 4000
+count 8192
+
+[same value as 11 and 29-bit ID, FD]
+can fd 1m 5m
+id mix 000 7ff
+len 8 64
+rate 3000
+count 8192
+
+[car IDs and 29-bit diagnostics, 500k]
+can classic 500k
+id mix 700 7ff 18da0000
+len all
+rate 2000
+count 9216
+
+[11/29-bit, all lengths and types, 500k/2M]
+can fd 500k 2m
+id mix 100 11f 1ffffe00
+len all
+frame mix
+rate 1500
+count 6144
+
+[11/29-bit, data and remote in turn]
+can classic 1m
+id mix 200 23f
+len all
+frame mix
+rate 3000
+count 4608
+
+[11/29-bit, FD full load]
+can fd 1m 5m
+id mix 000 7ff
+100
+count 14000
+
+[error passive mark on every frame]
+can fd 1m 5m
+esi on
+rate 3000
+count 6000
+
+[error passive mark in turn, all lengths]
+can fd 1m 5m
+esi mix
+len all
+rate 2000
+count 4000
+
+[error passive mark, without rate switch]
+can fd 1m 5m
+esi mix
+frame fd
+rate 1000
+count 2000
+
+[everything in turn]
+can fd 1m 5m
+id mix 400 41f 15555540
+esi mix
+len all
+frame mix
+data random
+rate 2000
+count 6144
