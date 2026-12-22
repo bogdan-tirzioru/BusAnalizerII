@@ -32,7 +32,7 @@ New issues get the next free ID and go under **To be reviewed** until confirmed.
 | HW-012 | Rev B | USB VBUS sense | USB3300 VBUS sense taken from shared +5V; FS port has no VBUS sense | Review (pin audit) | Open | Rev C |
 | HW-013 | Rev B | USB3300 power | VDDA1.8 (IC2 pin 29) missing 0.1 µF in parallel with 4.7 µF | Review (pin audit) | Open | Rev C |
 | HW-014 | Rev B | CAN2 transceiver | U2 must be a TJA1044 variant with VIO on pin 5; ordered code unverified | Review (pin audit) | Open | Rev B build |
-| HW-016 | Rev B | CAN FD 5 Mbit/s | 0.1–0.3 % of CAN FD frames lost at 5 Mbit/s data rate on J4 and J5; cause not found | Hardware (HIL) | Open, to investigate | — |
+| HW-016 | Rev B | CAN FD 5 Mbit/s | 0.1–0.3 % of CAN FD frames lost at 5 Mbit/s data rate on J4 and J5; not reproduced on 2026-12-22, cause not found | Hardware (HIL) | Open, to investigate | — |
 
 **Design options**
 
@@ -212,7 +212,8 @@ Issues found in design reviews and not yet confirmed. Review each one; move it t
   - [ ] Part numbers and CAN FD rating of the generator's transceivers and of U2 (TJA1044 vs TJA1044GT, see HW-014).
   - [ ] Twisted-pair cabling instead of flat ribbon, away from power and USB cables.
   - [ ] Clock accuracy of both boards' 8 MHz crystals.
-- **Workaround:** firmware default data rate is 2 Mbit/s (`BA2_CAN_DATA_BITRATE`, branch feature/can-j5-isolated).
+- **Not reproduced (2026-12-22):** 10 of 10 SocketCAN runs of 30 s at 1M/5M and 100 % load lost 0 frames on J4 and J5 (Jenkins #82–#91). Cabling and firmware mode (gs_usb instead of CDC + HyperRAM capture) both changed since 2026-12-21, so the cause is still unproven.
+- **Workaround:** none by default; since 2026-12-22 the default data rate is 5 Mbit/s again (it was 2 Mbit/s from 2026-12-21). If the loss returns, use 2 Mbit/s: `BA2_CAN_DATA_BITRATE` 2000000U in the CDC build, `ip link ... dbitrate 2000000` with gs_usb.
 - **Status:** Open, to investigate (Bogdan, 2026-12-21)
 
 ## Design options

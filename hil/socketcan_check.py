@@ -11,7 +11,7 @@ USB product string), configures them as listen-only CAN FD receivers with
 - the kernel's rx_dropped / rx_over_errors counters do not grow.
 
   socketcan_check.py [--wait 20] [--seconds 15] [--bitrate 1000000]
-                     [--dbitrate 2000000] [--sample-point 0.875]
+                     [--dbitrate 5000000] [--sample-point 0.875]
                      [--dsample-point 0.8] [--channels 2] [--min-frames 1000]
                      [--ip "sudo -n ip"] [--out result.txt]
 
@@ -62,7 +62,7 @@ def main():
     ap.add_argument("--wait", type=float, default=20.0)
     ap.add_argument("--seconds", type=float, default=15.0)
     ap.add_argument("--bitrate", type=int, default=1000000)
-    ap.add_argument("--dbitrate", type=int, default=2000000)
+    ap.add_argument("--dbitrate", type=int, default=5000000)
     ap.add_argument("--sample-point", default="0.875")
     ap.add_argument("--dsample-point", default="0.8")
     ap.add_argument("--fd", default="on", choices=["on", "off"])

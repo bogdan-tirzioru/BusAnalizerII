@@ -18,12 +18,12 @@ pipeline {
     string(name: 'HIL_SECONDS', defaultValue: '30',
            description: 'Console capture length in seconds (a profile may stop earlier)')
     text(name: 'HIL_CANGEN_CMDS', defaultValue: '',
-           description: 'generator_CAN commands sent before flashing, one per line, e.g. "can fd 1m 2m" then "50". Empty: CAN generator not used')
+           description: 'generator_CAN commands sent before flashing, one per line, e.g. "can fd 1m 5m" then "50". Empty: CAN generator not used')
     string(name: 'HIL_USB_SECONDS', defaultValue: '15',
            description: 'combined / socketcan profile: length of the USB CDC echo or SocketCAN receive run during the capture')
     string(name: 'HIL_CAN_BITRATE', defaultValue: '1000000',
            description: 'socketcan profile: nominal bit rate set from Linux (ip link)')
-    string(name: 'HIL_CAN_DBITRATE', defaultValue: '2000000',
+    string(name: 'HIL_CAN_DBITRATE', defaultValue: '5000000',
            description: 'socketcan profile: data bit rate set from Linux (ip link)')
     string(name: 'JLINK_SERIAL', defaultValue: '',
            description: 'J-Link probe serial number (empty: find the probe wired to the board)')
@@ -114,7 +114,7 @@ sha256sum "$elf" | tee firmware.sha256
             "HIL_CANGEN_CMDS=${params.HIL_CANGEN_CMDS ?: ''}",
             "HIL_USB_SECONDS=${params.HIL_USB_SECONDS ?: '15'}",
             "HIL_CAN_BITRATE=${params.HIL_CAN_BITRATE ?: '1000000'}",
-            "HIL_CAN_DBITRATE=${params.HIL_CAN_DBITRATE ?: '2000000'}",
+            "HIL_CAN_DBITRATE=${params.HIL_CAN_DBITRATE ?: '5000000'}",
             "JLINK_SERIAL=${params.JLINK_SERIAL ?: ''}",
             "HIL_BOARD_UID=${params.HIL_BOARD_UID ?: ''}",
             "HIL_CONSOLE_PORT=${params.HIL_CONSOLE_PORT ?: '/dev/serial/by-id/usb-FTDI_FT232R_USB_UART_A50285BI-if00-port0'}",
