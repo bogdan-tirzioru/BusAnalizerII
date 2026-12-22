@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Check that the BA1 generator_CAN accepted the commands run_hil.sh sent.
 
-  check_cangen.py --log cangen.log [--cmd "can fd 1m 2m" --cmd 50 ...]
+  check_cangen.py --log cangen.log [--cmd "can fd 1m 5m" --cmd 50 ...]
 
 Fails (exit 1) when the generator
   - answered "Unknown command", "CAN command failed" or "Command too

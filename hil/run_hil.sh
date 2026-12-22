@@ -22,7 +22,7 @@
 #                      CAN capture is going on                  [15]
 #                      (socketcan profile: length of the SocketCAN receive)
 #   HIL_CAN_BITRATE    socketcan profile: nominal bit rate         [1000000]
-#   HIL_CAN_DBITRATE   socketcan profile: data bit rate            [2000000]
+#   HIL_CAN_DBITRATE   socketcan profile: data bit rate            [5000000]
 #   HIL_IP_CMD         socketcan profile: how to run ip link   [sudo -n ip]
 #   HIL_LOCK_FILE                                   [/tmp/busanalizer-hil.lock]
 #   HIL_LOCK_WAIT      seconds to wait for the lock            [900]
@@ -44,7 +44,7 @@ HIL_LOCK_FILE="${HIL_LOCK_FILE:-/tmp/busanalizer-hil.lock}"
 HIL_LOCK_WAIT="${HIL_LOCK_WAIT:-900}"
 HIL_USB_SECONDS="${HIL_USB_SECONDS:-15}"
 HIL_CAN_BITRATE="${HIL_CAN_BITRATE:-1000000}"
-HIL_CAN_DBITRATE="${HIL_CAN_DBITRATE:-2000000}"
+HIL_CAN_DBITRATE="${HIL_CAN_DBITRATE:-5000000}"
 
 rules="$here/expect/${HIL_PROFILE}.rules"
 mkdir -p "$out"

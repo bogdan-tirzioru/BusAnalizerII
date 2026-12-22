@@ -86,8 +86,8 @@ enabled. At the configured 80 MHz kernel clock:
 | Parameter | Channel 1 and channel 2 |
 | --- | --- |
 | Nominal bitrate | 1 Mbit/s: prescaler 5, TSEG1 13, TSEG2 2, SJW 2 |
-| Data bitrate | 2 Mbit/s (default): prescaler 2, TSEG1 15, TSEG2 4, SJW 4; 5 Mbit/s option: prescaler 1, TSEG1 12, TSEG2 3, SJW 3 (frame loss open, docs/HW_ISSUES.md HW-016) |
-| Nominal/data sample point | 87.5% / 80% (2 Mbit/s), 81.25% (5 Mbit/s) |
+| Data bitrate | 5 Mbit/s (default): prescaler 1, TSEG1 12, TSEG2 3, SJW 3; 2 Mbit/s option: prescaler 2, TSEG1 15, TSEG2 4, SJW 4 (see docs/HW_ISSUES.md HW-016) |
+| Nominal/data sample point | 87.5% / 81.25% (5 Mbit/s), 80% (2 Mbit/s) |
 | RX FIFO0 | 64 elements per controller, 64 data bytes per element |
 | Message RAM offsets | FDCAN1: 0; FDCAN3: 1152 words |
 | TX buffers/queue | Zero in the current startup configuration |
@@ -211,8 +211,8 @@ the prototypes or that a respin has been authorized.
 The later isolated-transceiver discussion identified ADM3055E as a candidate
 with integrated isolated power. Final part selection, data-rate target (5 or
 8 Mbit/s), barrier requirements and PCB implementation remain to be frozen.
-The present firmware baseline is 2 Mbit/s data rate (5 Mbit/s loses frames on
-Rev B #1, HW-016); 8 Mbit/s is not a validated
+The present firmware baseline is 5 Mbit/s data rate (10 of 10 runs clean on
+Rev B #1 on 2026-12-22; an earlier loss is logged as HW-016); 8 Mbit/s is not a validated
 BA2 capability.
 
 The MCU-only design does not provide arbitrary deterministic bit-level error
