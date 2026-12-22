@@ -7,13 +7,17 @@
 # Environment (all optional):
 #   JLINK_EXE     J-Link Commander; default: JLinkExe on PATH, then
 #                 /opt/SEGGER/JLink*/(bin/)JLinkExe, then the CubeIDE plugin copy
-#   JLINK_SERIAL  probe serial number (empty: the only probe connected)
+#   JLINK_SERIAL  probe serial number (empty: find the probe that is wired to
+#                 the board, see find_rig.py). Either way the chip behind the
+#                 probe is checked before anything is written.
+#   HIL_BOARD_UID unique ID of the board's chip, as in board_id.c; default is
+#                 Rev B board #1. 'any' accepts any STM32H72x/H73x.
 #   JLINK_DEVICE  default STM32H735ZG
 #   JLINK_SPEED   SWD speed in kHz, default 4000
 #   FLASH_ADDR    load address for .bin files, default 0x08000000
 #   STOP_GDB_SERVER  1: stop scripts/jlink-remote.sh's GDB server first, if it
 #                 is running, so it does not hold the probe. Default 0, which
-#                 aborts instead when the server is found running.
+#                 aborts instead when a server holds the board's probe.
 set -euo pipefail
 
 image="${1:?usage: flash_jlink.sh <firmware.hex|.bin|.elf> [log-file]}"
@@ -23,6 +27,7 @@ here="$(cd "$(dirname "$0")" && pwd)"
 JLINK_DEVICE="${JLINK_DEVICE:-STM32H735ZG}"
 JLINK_SPEED="${JLINK_SPEED:-4000}"
 JLINK_SERIAL="${JLINK_SERIAL:-}"
+HIL_BOARD_UID="${HIL_BOARD_UID:-002B0007-31395113-39393533}"
 FLASH_ADDR="${FLASH_ADDR:-0x08000000}"
 STOP_GDB_SERVER="${STOP_GDB_SERVER:-0}"
 
@@ -41,16 +46,15 @@ find_jlink() {
 jlink="$(find_jlink)" || { echo "ERROR: JLinkExe not found; set JLINK_EXE" >&2; exit 2; }
 [[ -f "$image" ]] || { echo "ERROR: image not found: $image" >&2; exit 2; }
 
-# A running JLinkGDBServer on the same probe would fight over SWD.
-if pgrep -f "JLinkGDBServerCLExe.*-USB ${JLINK_SERIAL}" >/dev/null 2>&1; then
-  if [[ "$STOP_GDB_SERVER" == "1" && -x "$here/../scripts/jlink-remote.sh" ]]; then
-    echo "Stopping J-Link GDB server so the probe is free..."
-    "$here/../scripts/jlink-remote.sh" stop || true
-  else
-    echo "ERROR: a J-Link GDB server is running on the probe." >&2
-    echo "       Stop it (scripts/jlink-remote.sh stop) or set STOP_GDB_SERVER=1." >&2
-    exit 3
-  fi
+# A running JLinkGDBServer would fight over SWD. Stop the ones that
+# scripts/jlink-remote.sh starts (GDB port 19020), whichever probe they use;
+# find_rig.py skips a probe that is still held by a server.
+if [[ "$STOP_GDB_SERVER" == "1" && -x "$here/../scripts/jlink-remote.sh" ]]; then
+  for s in $(pgrep -af 'JLinkGDBServerCLExe.*-USB [0-9]+ .*-port 19020' \
+             | sed -nE 's/.*-USB ([0-9]+) .*/\1/p' | sort -u); do
+    echo "Stopping J-Link GDB server so probe $s is free..."
+    JLINK_SERIAL="$s" "$here/../scripts/jlink-remote.sh" stop || true
+  done
 fi
 
 case "${image,,}" in
@@ -110,12 +114,18 @@ g
 qc
 EOF
 
-args=(-device "$JLINK_DEVICE" -if SWD -speed "$JLINK_SPEED" -autoconnect 1
+find_args=(--jlink-exe "$jlink" --board-uid "$HIL_BOARD_UID" --speed "$JLINK_SPEED")
+[[ -n "$JLINK_SERIAL" ]] && find_args+=(--serial "$JLINK_SERIAL")
+JLINK_SERIAL="$(python3 -I "$here/find_rig.py" jlink "${find_args[@]}")" || {
+  echo "FLASH: FAIL (no usable J-Link on the board, nothing written)"
+  exit 3
+}
+
+args=(-USB "$JLINK_SERIAL" -device "$JLINK_DEVICE" -if SWD -speed "$JLINK_SPEED" -autoconnect 1
       -NoGui 1 -ExitOnError 1 -CommandFile "$script")
-[[ -n "$JLINK_SERIAL" ]] && args=(-USB "$JLINK_SERIAL" "${args[@]}")
 
 echo "J-Link : $jlink"
-echo "Probe  : ${JLINK_SERIAL:-<any>}  device $JLINK_DEVICE  SWD ${JLINK_SPEED} kHz"
+echo "Probe  : $JLINK_SERIAL  device $JLINK_DEVICE  SWD ${JLINK_SPEED} kHz"
 echo "Image  : $image"
 
 set +e

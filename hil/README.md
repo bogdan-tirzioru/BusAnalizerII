@@ -8,11 +8,25 @@ build on what the console says. Everything here also runs by hand.
 
 | Item | Connection | Name on the host |
 | --- | --- | --- |
-| BusAnalizerII Rev B board | SWD to J-Link EDU | probe serial `269304348`, `/opt/SEGGER/JLink_V838/bin` |
+| BusAnalizerII Rev B board | SWD to J-Link EDU | any probe: found by the board's chip UID `002B0007-31395113-39393533`; `/opt/SEGGER/JLink_V838/bin` |
 | BA2 console, USART1 on SV1, 115200 | FTDI FT232R A50285BI | `/dev/serial/by-id/usb-FTDI_FT232R_USB_UART_A50285BI-if00-port0` |
-| BA1 `generator_CAN` ([BusAnalizer repo](https://github.com/bogdan-tirzioru/BusAnalizer/tree/master/generator_CAN)), USART1, 115200 | CH340, no serial, hub port 8.3 | `/dev/serial/by-path/pci-0000:02:00.0-usb-0:8.3:1.0-port0` (keep it on that port; if it moves, change the `HIL_CANGEN_PORT` default in the Jenkinsfile) |
+| BA1 `generator_CAN` ([BusAnalizer repo](https://github.com/bogdan-tirzioru/BusAnalizer/tree/master/generator_CAN)), USART1, 115200 | CH340 (1a86:7523), no serial | any port: found as the only CH340 connected |
 | generator CAN bus | to BA2 J4 (CAN2, FDCAN3) and J5 (CAN1, FDCAN1, isolated), one bus, terminated | |
 | BA2 USB HS (USB3300) | USB-C J1 (also the board's only supply) | `ttyACM*`, VID:PID 0483:5740, found by `usb_cdc_check.py` |
+
+USB ports and J-Links can be swapped freely. `hil/find_rig.py` finds both at the
+start of a run:
+
+- **CAN generator:** the only CH340 connected. With two, the run stops and lists
+  them; unplug one or set `HIL_CANGEN_PORT`.
+- **J-Link:** every connected probe attaches to its target and reads the chip ID
+  and unique ID, without writing or resetting. The probe on the board with
+  `HIL_BOARD_UID` is used. A probe named in `JLINK_SERIAL` gets the same check,
+  so the generator board (STM32H750) is never flashed by mistake. For another
+  BusAnalizerII board set `HIL_BOARD_UID` to its UID from
+  `firmBoard735/Core/Src/board_id.c`, or to `any`.
+
+The console adapter is still named by its serial number (`HIL_CONSOLE_PORT`).
 
 ## One-time setup
 
