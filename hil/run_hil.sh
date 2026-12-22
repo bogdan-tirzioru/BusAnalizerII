@@ -14,7 +14,7 @@
 #   HIL_CONSOLE_PORT   BA2 USART1 console (SV1)        [/dev/hil-ba2-console]
 #   HIL_CONSOLE_BAUD                                           [115200]
 #   HIL_CANGEN_PORT    BA1 generator_CAN USART1
-#                      [empty: the only CH340 connected, see find_rig.py]
+#                      [empty: found by find_rig.py]
 #   HIL_CANGEN_CMDS    generator commands, one per line; empty = skip CAN
 #                      generator. Example: $'can fd 1m 5m\n50'
 #   HIL_CANGEN_STOP    command sent after the capture ['0' = pause traffic]
@@ -23,6 +23,10 @@
 #                      (socketcan profile: length of the SocketCAN receive)
 #   HIL_CAN_BITRATE    socketcan profile: nominal bit rate         [1000000]
 #   HIL_CAN_DBITRATE   socketcan profile: data bit rate            [5000000]
+#   HIL_CAN_SUITE      can_suite profile: scenarios to run, a name from
+#                      hil/suites or a file. HIL_CANGEN_CMDS and HIL_SECONDS
+#                      are not used                             [smoke]
+#   HIL_CAN_CHANNELS   can_suite profile: both, j4 or j5        [both]
 #   HIL_IP_CMD         socketcan profile: how to run ip link   [sudo -n ip]
 #   HIL_LOCK_FILE                                   [/tmp/busanalizer-hil.lock]
 #   HIL_LOCK_WAIT      seconds to wait for the lock            [900]
@@ -45,6 +49,12 @@ HIL_LOCK_WAIT="${HIL_LOCK_WAIT:-900}"
 HIL_USB_SECONDS="${HIL_USB_SECONDS:-15}"
 HIL_CAN_BITRATE="${HIL_CAN_BITRATE:-1000000}"
 HIL_CAN_DBITRATE="${HIL_CAN_DBITRATE:-5000000}"
+HIL_CAN_SUITE="${HIL_CAN_SUITE:-smoke}"
+HIL_CAN_CHANNELS="${HIL_CAN_CHANNELS:-both}"
+if [[ "$HIL_PROFILE" == can_suite ]]; then
+  HIL_CANGEN_CMDS=""      # the suite configures the generator itself
+  HIL_SECONDS=1200        # upper limit; the capture ends with the suite
+fi
 
 rules="$here/expect/${HIL_PROFILE}.rules"
 mkdir -p "$out"
@@ -67,11 +77,17 @@ echo "Rig lock acquired."
 fail=0
 [[ -f "$rules" ]] || { echo "ERROR: no rule file $rules"; fail=1; }
 [[ -f "$image" ]] || { echo "ERROR: no image $image"; fail=1; }
-if [[ -n "$HIL_CANGEN_CMDS" && -z "$HIL_CANGEN_PORT" ]]; then
+need_cangen="$HIL_CANGEN_CMDS"
+if [[ "$HIL_PROFILE" == can_suite ]]; then
+  need_cangen=1
+  # A typing error in the suite should fail before the board is flashed.
+  python3 -I "$here/can_suite.py" "$HIL_CAN_SUITE" --list || fail=1
+fi
+if [[ -n "$need_cangen" && -z "$HIL_CANGEN_PORT" ]]; then
   HIL_CANGEN_PORT="$(python3 -I "$here/find_rig.py" cangen)" || exit 2
   echo "CAN generator found: $HIL_CANGEN_PORT"
 fi
-for port in "$HIL_CONSOLE_PORT" ${HIL_CANGEN_CMDS:+"$HIL_CANGEN_PORT"}; do
+for port in "$HIL_CONSOLE_PORT" ${need_cangen:+"$HIL_CANGEN_PORT"}; do
   if [[ ! -e "$port" ]]; then
     echo "ERROR: serial port $port is missing (see hil/README.md, udev rules)"; fail=1
   elif [[ ! -r "$port" || ! -w "$port" ]]; then
@@ -90,6 +106,9 @@ fi
 {
   echo "profile=$HIL_PROFILE"
   echo "seconds=$HIL_SECONDS"
+  if [[ "$HIL_PROFILE" == can_suite ]]; then
+    echo "can_suite=$HIL_CAN_SUITE channels=$HIL_CAN_CHANNELS"
+  fi
   echo "image=$image"
   echo "image_sha256=$(sha256sum "$image" | cut -d' ' -f1)"
   echo "console=$HIL_CONSOLE_PORT ($(readlink -f "$HIL_CONSOLE_PORT"))"
@@ -171,10 +190,19 @@ elif [[ "$HIL_PROFILE" == socketcan ]]; then
   usb_pid=$!
 fi
 
-echo "Capturing console for up to ${HIL_SECONDS}s..."
+usb_rc=0
+if [[ "$HIL_PROFILE" == can_suite ]]; then
+  echo "Running CAN suite '$HIL_CAN_SUITE' on ${HIL_CAN_CHANNELS}..."
+  python3 -I "$here/can_suite.py" "$HIL_CAN_SUITE" --port "$HIL_CANGEN_PORT" \
+    --channels "$HIL_CAN_CHANNELS" --out "$out/can-suite.txt" \
+    --generator-log "$out/cangen.log" || usb_rc=$?
+  sleep 1.5   # one more status line from the board
+  kill "$cap_pid" 2>/dev/null || true
+else
+  echo "Capturing console for up to ${HIL_SECONDS}s..."
+fi
 wait "$cap_pid" || true
 cap_pid=""
-usb_rc=0
 if [[ -n "$usb_pid" ]]; then
   wait "$usb_pid" || usb_rc=$?
   usb_pid=""
@@ -216,6 +244,14 @@ elif [[ "$HIL_PROFILE" == socketcan ]]; then
     grep -E '^can|RESULT' "$out/socketcan.txt" >> "$out/hil-summary.txt"
   else
     echo "SOCKETCAN RESULT: FAIL (no result file)" >> "$out/hil-summary.txt"
+    (( rc == 0 )) && rc=1
+  fi
+elif [[ "$HIL_PROFILE" == can_suite ]]; then
+  (( rc == 0 )) && rc=$usb_rc
+  if [[ -s "$out/can-suite.txt" ]]; then
+    cat "$out/can-suite.txt" >> "$out/hil-summary.txt"
+  else
+    echo "CAN SUITE RESULT: FAIL (no result file)" >> "$out/hil-summary.txt"
     (( rc == 0 )) && rc=1
   fi
 fi

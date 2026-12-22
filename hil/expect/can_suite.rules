@@ -1,0 +1,17 @@
+# Console checks for the can_suite profile. The scenarios themselves are
+# checked from Linux by hil/can_suite.py (hil/suites/*.suite).
+order    USB: starting HS/ULPI initialization
+order    USB PHY: ULPI_CK \(PA5\) toggling
+order    USB: class gs_usb \(SocketCAN\)
+order    USB: HS/ULPI initialization complete
+require  BusAnalyzerII console ready
+require  Device ID\s*:\s*0x483
+require  USB state: configured, speed=HS
+require  gs_usb ch\d \(J[45]\): start listen-only (FD|classic) OK
+require  CAN rx=\d+
+forbid   \bFAIL
+forbid   STUCK
+forbid   GSUSB .*drop=[1-9]
+forbid   GSUSB .*fifoLost=[1-9]
+forbid   GSUSB .*ctrlOvf=[1-9]
+forbid   (?i)hardfault|error_handler|assert_failed|Wrong parameters

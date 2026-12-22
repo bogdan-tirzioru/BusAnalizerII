@@ -4,8 +4,8 @@
   check_cangen.py --log cangen.log [--cmd "can fd 1m 5m" --cmd 50 ...]
 
 Fails (exit 1) when the generator
-  - answered "Unknown command", "CAN command failed" or "Command too
-    long" to any command,
+  - answered "Unknown command", "CAN command failed", "Command too long" or
+    "TRAFFIC invalid" to any command,
   - never printed its 'CAN STATUS' line (it is not responding: replug the
     CH340 or check the port), or
   - reports a CAN mode or bit rate other than the last 'can ...' command
@@ -17,14 +17,19 @@ import re
 import sys
 
 STAMP = re.compile(r"^\[\s*\d+\.\d+\]\s?")
-RATES = {"500k": 500000, "1m": 1000000, "2m": 2000000, "5m": 5000000}
-REJECT = re.compile(r"Unknown command|CAN command failed|Command too long")
+RATES = {"125k": 125000, "250k": 250000, "500k": 500000, "1m": 1000000,
+         "2m": 2000000, "4m": 4000000, "5m": 5000000}
+REJECT = re.compile(r"Unknown command|CAN command failed|Command too long|"
+                    r"TRAFFIC invalid")
 
 
 def expected_status(cmds):
     """(mode, nominal, data) wanted by the last 'can ...' command, or None."""
     want = None
     for c in cmds:
+        if c.strip().lower() == "defaults":
+            want = ("FD+BRS", RATES["1m"], RATES["5m"])
+            continue
         w = c.strip().lower().split()
         if len(w) == 3 and w[0] == "can" and w[1] == "classic" and w[2] in RATES:
             want = ("CLASSIC", RATES[w[2]], None)

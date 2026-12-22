@@ -28,3 +28,7 @@ SUBSYSTEM=="tty", ATTRS{idVendor}=="0483", ATTRS{idProduct}=="5740", SYMLINK+="h
 # SEGGER J-Link (VID 0x1366). SEGGER's installer ships its own
 # 99-jlink.rules; this line is only needed when J-Link came with CubeIDE.
 SUBSYSTEM=="usb", ATTR{idVendor}=="1366", MODE="0666"
+
+# BA1 generator_CAN control port over USB (CDC ACM). ModemManager would type
+# modem commands into it.
+SUBSYSTEM=="tty", ATTRS{idVendor}=="1209", ATTRS{idProduct}=="0001", ATTRS{product}=="BusAnalizer CAN generator", ENV{ID_MM_DEVICE_IGNORE}="1", ENV{ID_MM_PORT_IGNORE}="1", SYMLINK+="hil-cangen-usb", GROUP="dialout", MODE="0660"

@@ -1,0 +1,176 @@
+#!/usr/bin/env python3
+"""PC test of can_plan.py and can_suite.py (no rig needed).
+
+  python3 hil/test_can_plan.py [<test_traffic binary>]
+
+With the C test program of generator_CAN (BusAnalizer repository,
+generator_CAN/tests/test_traffic.c) it also checks that the firmware and
+can_plan.py build the same frames.
+"""
+import glob
+import os
+import pty
+import struct
+import subprocess
+import sys
+import threading
+import time
+import tty
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+import can_suite  # noqa: E402
+from can_plan import Plan  # noqa: E402
+
+
+def make_plan(commands):
+    plan = Plan()
+    for c in commands:
+        plan.command(c)
+    return plan
+
+
+def raw(frame):
+    can_id = frame.id | (0x80000000 if frame.ext else 0)
+    size, flags = (8, 0) if frame.kind == "classic" else (64, 4 | (frame.kind == "brs"))
+    return struct.pack("=IBB2x", can_id, len(frame.data), flags) + frame.data.ljust(size, b"\0")
+
+
+def test_against_firmware(binary):
+    for commands in (["can fd 1m 5m"],
+                     ["can fd 1m 5m", "len all", "frame mix", "id 000 7ff"],
+                     ["can fd 1m 5m", "len 5 48", "data random", "id ext 5 9"],
+                     ["can classic 1m", "len all", "data aa", "id 1ffffff0 1fffffff"]):
+        plan = make_plan(commands)
+        args = ["classic"] if not plan.fd else []
+        text = subprocess.run([binary, "frames", "5000", *args, *commands[1:]],
+                              check=True, capture_output=True, text=True).stdout
+        rows = text.splitlines()
+        assert len(rows) == 5000
+        for n, row in enumerate(rows):
+            f = plan.frame(n)
+            want = (f"{f.id:X} {int(f.ext)} {int(f.kind != 'classic')} "
+                    f"{int(f.kind == 'brs')} {f.data.hex().upper()}")
+            assert row.strip() == want.strip(), (commands, n, row, want)
+    print("firmware and can_plan.py build the same frames")
+
+
+def test_result():
+    plan = make_plan(["can fd 1m 5m", "len all", "frame mix", "count 2000"])
+    frames = [(n * 0.001, raw(plan.frame(n))) for n in range(2000)]
+    assert can_suite.Result(plan, frames).ok
+
+    lost = {0, 700, 701, 702, 1999}
+    r = can_suite.Result(plan, [f for n, f in enumerate(frames) if n not in lost])
+    assert not r.ok and r.missing == len(lost) and not r.wrong and not r.repeated
+
+    plan = make_plan(["can fd 1m 5m", "count 100"])
+    frames = [(n * 0.001, raw(plan.frame(n))) for n in range(100)]
+    damaged = bytearray(frames[50][1])
+    damaged[40] ^= 1
+    r = can_suite.Result(plan, frames[:50] + [(0.05, bytes(damaged))] + frames[51:])
+    assert (r.missing, r.wrong, r.repeated) == (1, 1, 0)
+    r = can_suite.Result(plan, frames[:60] + frames[59:])
+    assert (r.missing, r.wrong, r.repeated) == (0, 0, 1)
+    print("lost, damaged and repeated frames are counted")
+
+
+def test_suites():
+    files = sorted(glob.glob(f"{HERE}/suites/*.suite"))
+    assert files
+    for path in files:
+        suite = can_suite.load_suite(path)
+        names = [s.name for s in suite]
+        assert len(names) == len(set(names)), path
+        assert all(len(c) < 48 for s in suite for c in s.commands), path
+    print(f"{len(files)} suites load")
+
+
+class FakeRig:
+    """Generator console on a pty and BA2 channels that receive its frames.
+    J4 loses every frame that follows a pause of more than 12 ms."""
+
+    def __init__(self):
+        self.master, slave = pty.openpty()
+        tty.setraw(slave)
+        self.port = os.ttyname(slave)
+        self.plan = Plan()
+        self.receivers = []
+        threading.Thread(target=self.console, daemon=True).start()
+
+    def say(self, text):
+        os.write(self.master, text.encode() + b"\r\n")
+
+    def console(self):
+        pending = b""
+        while True:
+            pending += os.read(self.master, 256)
+            *done, pending = pending.split(b"\r")
+            for line in (d.decode() for d in done if d):
+                if line == "start":
+                    self.say("TRAFFIC state=RUNNING")
+                    self.run()
+                elif line == "stop":
+                    self.say("TRAFFIC state=STOPPED")
+                else:
+                    self.plan.command(line)
+                    self.say("GENCHK first=0")   # periodic output in between
+                    self.say("CAN STATUS mode" if line.startswith("can") else "TRAFFIC state=RUNNING")
+
+    def run(self):
+        n = self.plan.count
+        gap = self.plan.pace[2] if self.plan.pace[0] == "burst" else 0.0
+        for r in self.receivers:
+            for i in range(n):
+                if r.channel == 0 and gap > 0.012 and i:
+                    continue
+                r.raw.append((i * gap, raw(self.plan.frame(i))))
+        time.sleep(0.05)
+        self.say(f"GENDONE sent={n} rx={n} seqErr=0 idErr=0")
+
+
+def test_run():
+    rig = FakeRig()
+
+    class FakeReceiver:
+        def __init__(self, ifname, channel):
+            self.ifname, self.channel, self.raw = ifname, channel, []
+            self.pipe = os.pipe()
+            self.sock = self
+            rig.receivers = [r for r in rig.receivers if r.channel != channel] + [self]
+
+        def fileno(self):
+            return self.pipe[0]
+
+        def read(self):
+            pass
+
+        def new_drops(self):
+            return 0
+
+        def close(self):
+            os.close(self.pipe[0])
+            os.close(self.pipe[1])
+
+    can_suite.Receiver = FakeReceiver
+    can_suite.ip_link = lambda *a: None
+    gen = can_suite.Generator(rig.port, None)
+    ifaces = [("can0", 0), ("can1", 1)]
+    for gap, j4_ok in (("5ms", True), ("20ms", False)):
+        s = can_suite.Scenario("t", "t")
+        s.commands = ["can fd 1m 5m", f"gap {gap}", "count 50"]
+        s.plan = make_plan(s.commands)
+        verdict, results, _ = can_suite.run_scenario(s, gen, ifaces, [])
+        assert verdict == "", verdict
+        assert results[0].ok == j4_ok and results[1].ok
+        assert j4_ok or results[0].missing == 49
+    print("a scenario runs end to end against a simulated rig")
+
+
+if __name__ == "__main__":
+    test_result()
+    test_suites()
+    test_run()
+    if len(sys.argv) > 1:
+        test_against_firmware(sys.argv[1])
+    print("all tests passed")

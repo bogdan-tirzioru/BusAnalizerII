@@ -1,0 +1,47 @@
+# One short run of each kind of traffic, about a minute in total.
+
+[FD 1M/5M full load]
+can fd 1m 5m
+100
+count 20000
+
+[FD 1M/5M, 100 frames/s]
+can fd 1m 5m
+rate 100
+count 200
+
+[FD 1M/5M, 20 ms pauses]
+can fd 1m 5m
+gap 20ms
+count 200
+
+[FD 1M/5M bursts of 100]
+can fd 1m 5m
+burst 100 10ms
+count 5000
+
+[FD 1M/2M all lengths and types]
+can fd 1m 2m
+len all
+frame mix
+rate 2000
+count 2400
+
+[FD 500k/2M extended IDs]
+can fd 500k 2m
+id 18ff0000 18ff00ff
+data random
+rate 1000
+count 2560
+
+[classic 1M full load]
+can classic 1m
+100
+count 10000
+
+[classic 500k all lengths, 11-bit IDs]
+can classic 500k
+id 000 7ff
+len all
+rate 2000
+count 18432

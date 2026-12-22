@@ -10,15 +10,16 @@ build on what the console says. Everything here also runs by hand.
 | --- | --- | --- |
 | BusAnalizerII Rev B board | SWD to J-Link EDU | any probe: found by the board's chip UID `002B0007-31395113-39393533`; `/opt/SEGGER/JLink_V838/bin` |
 | BA2 console, USART1 on SV1, 115200 | FTDI FT232R A50285BI | `/dev/serial/by-id/usb-FTDI_FT232R_USB_UART_A50285BI-if00-port0` |
-| BA1 `generator_CAN` ([BusAnalizer repo](https://github.com/bogdan-tirzioru/BusAnalizer/tree/master/generator_CAN)), USART1, 115200 | CH340 (1a86:7523), no serial | any port: found as the only CH340 connected |
+| BA1 `generator_CAN` ([BusAnalizer repo](https://github.com/bogdan-tirzioru/BusAnalizer/tree/master/generator_CAN)) | its own USB port (also its supply), or USART1 at 115200 through a CH340 (1a86:7523) | any port: found by the USB name `BusAnalizer CAN generator`, else as the only CH340 connected |
 | generator CAN bus | to BA2 J4 (CAN2, FDCAN3) and J5 (CAN1, FDCAN1, isolated), one bus, terminated | |
 | BA2 USB HS (USB3300) | USB-C J1 (also the board's only supply) | `ttyACM*`, VID:PID 0483:5740, found by `usb_cdc_check.py` |
 
 USB ports and J-Links can be swapped freely. `hil/find_rig.py` finds both at the
 start of a run:
 
-- **CAN generator:** the only CH340 connected. With two, the run stops and lists
-  them; unplug one or set `HIL_CANGEN_PORT`.
+- **CAN generator:** its own USB port. Firmware from before 2026-12-22 has none;
+  then it is the only CH340 connected. With two, the run stops and lists them;
+  unplug one or set `HIL_CANGEN_PORT`.
 - **J-Link:** every connected probe attaches to its target and reads the chip ID
   and unique ID, without writing or resetting. The probe on the board with
   `HIL_BOARD_UID` is used. A probe named in `JLINK_SERIAL` gets the same check,
@@ -84,6 +85,7 @@ Build with parameters, tick `RUN_HIL`, pick a profile:
 | `usb` | `boot` lines + USB HS init, `speed=HS`, then a host-side CDC echo after the capture | `BA2_ENABLE_USB=1`, J1 cabled to the rig PC |
 | `combined` | `usb` + `can_iso`, with the CDC echo (`HIL_USB_SECONDS`, default 15) running during the CAN capture | all of the above with `BA2_USB_CLASS=BA2_USB_CLASS_CDC` |
 | `socketcan` | USB HS gs_usb: Linux brings the BA2 interfaces up listen-only (`HIL_CAN_BITRATE`/`HIL_CAN_DBITRATE`, default 1M/5M) and `hil/socketcan_check.py` counts the generator frames on J4 and J5 for `HIL_USB_SECONDS`: at least 1000 each, no counter gaps, no kernel RX drops; console shows both channels started and no drops/FIFO lost | `BA2_USB_CLASS=BA2_USB_CLASS_GS_USB` (default), `BA2_ENABLE_CAN_ISO=1`, J1 cabled, generator running, one-time setup below |
+| `can_suite` | Many CAN scenarios after one flash: `hil/can_suite.py` runs the list `HIL_CAN_SUITE` and checks every frame on J4 and J5 (or only `HIL_CAN_CHANNELS`), see [CAN suites](#can-suites) | as `socketcan`, plus generator firmware with the scenario commands |
 
 The `can` and `can_iso` profiles also need the board's HyperRAM capture
 sequence check (`HYPERRAM CAPTURE VERIFY: PASS`), which prints after 100,000
@@ -112,9 +114,57 @@ last `can ...` command asked for (`hil/check_cangen.py`, result in
   (`console.log.raw` is the exact bytes)
 - `hil-summary.txt`: each rule with PASS/FAIL and the line it matched
 - `jlink-flash.log`, `cangen.log`, `hil-run.txt` (image hash, ports, time)
+- `can-suite.txt` (`can_suite` profile): result of each scenario
 - `usb-cdc.txt` (`usb` and `combined` profiles): host-side echo result
 
 The stage only runs when `RUN_HIL` is ticked, so normal builds are unchanged.
+
+## CAN suites
+
+`HIL_PROFILE=can_suite` takes a list of scenarios from `hil/suites/`. For each
+one the generator is stopped and set up, Linux opens J4 and J5 at the same bit
+rates, and then the generator sends an exact number of frames from frame 0.
+Each channel must deliver all of them with the right ID, type, length, payload
+and order. `HIL_CANGEN_CMDS` and `HIL_SECONDS` are not used.
+
+| Suite | What it covers | Time |
+| --- | --- | --- |
+| `smoke` | one short run of each kind of traffic | 1 min |
+| `quiet_bus` | pauses from 1 ms to 1 s between frames, fixed and random | 3 min |
+| `formats` | all lengths, frame types, 11 and 29-bit IDs, payload patterns | 1 min |
+| `bitrates` | all 20 bit rate combinations at full load | 2 min |
+| `limits` | short frames at the highest rate; may fail, shows where the limit is | 2 min |
+
+A scenario is a name and generator commands, so a new test needs no code:
+
+```
+[pause 20 ms]
+can fd 1m 5m
+gap 20ms
+count 500
+```
+
+The first command must be `can ...` and `count` is required. The commands are
+explained in the generator's `USAGE.md`. `@channels j5` limits a scenario to one
+channel. For a new suite, also add its name to `HIL_CAN_SUITE` in the
+Jenkinsfile.
+
+Without flashing, on a board that is already running (needs `ip link` rights):
+
+```bash
+python3 hil/can_suite.py quiet_bus --ip "sudo ip"          # both channels
+python3 hil/can_suite.py quiet_bus --ip "sudo ip" --only random --channels j4
+python3 hil/can_suite.py quiet_bus --list                  # only show it
+```
+
+A failing channel reports how many frames are missing, wrong or repeated. When
+the other channel received them, it also prints how long the bus had been quiet
+before the lost frames. `generator or bus fault` means the generator's own
+second CAN port saw a problem too, so BA2 is not to blame.
+
+`hil/can_plan.py` predicts the generator's frames and must match its
+`traffic.c`. `python3 hil/test_can_plan.py [<test_traffic binary>]` checks this
+and the suite runner on any PC.
 
 ## Running by hand
 

@@ -1,0 +1,101 @@
+# Every bit rate the generator supports, full load.
+
+[classic 125k]
+can classic 125k
+100
+count 2000
+
+[classic 250k]
+can classic 250k
+100
+count 4000
+
+[classic 500k]
+can classic 500k
+100
+count 8000
+
+[classic 1m]
+can classic 1m
+100
+count 10000
+
+[FD 125k/1m]
+can fd 125k 1m
+100
+count 2000
+
+[FD 125k/2m]
+can fd 125k 2m
+100
+count 2000
+
+[FD 125k/4m]
+can fd 125k 4m
+100
+count 2000
+
+[FD 125k/5m]
+can fd 125k 5m
+100
+count 2000
+
+[FD 250k/1m]
+can fd 250k 1m
+100
+count 3000
+
+[FD 250k/2m]
+can fd 250k 2m
+100
+count 3000
+
+[FD 250k/4m]
+can fd 250k 4m
+100
+count 3000
+
+[FD 250k/5m]
+can fd 250k 5m
+100
+count 3000
+
+[FD 500k/1m]
+can fd 500k 1m
+100
+count 5000
+
+[FD 500k/2m]
+can fd 500k 2m
+100
+count 5000
+
+[FD 500k/4m]
+can fd 500k 4m
+100
+count 5000
+
+[FD 500k/5m]
+can fd 500k 5m
+100
+count 5000
+
+[FD 1m/1m]
+can fd 1m 1m
+100
+count 8000
+
+[FD 1m/2m]
+can fd 1m 2m
+100
+count 8000
+
+[FD 1m/4m]
+can fd 1m 4m
+100
+count 8000
+
+[FD 1m/5m]
+can fd 1m 5m
+100
+count 8000

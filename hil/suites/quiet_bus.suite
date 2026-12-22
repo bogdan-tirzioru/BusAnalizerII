@@ -1,0 +1,79 @@
+# How long may the bus be quiet before a frame gets lost? Fixed pauses first,
+# then random ones: a failing channel prints the pauses that cost frames.
+# Written for the J4 loss seen on Rev B #1 on 2026-12-22 (12 to 23 ms).
+
+[pause 1 ms]
+can fd 1m 5m
+gap 1ms
+count 1000
+
+[pause 5 ms]
+can fd 1m 5m
+gap 5ms
+count 500
+
+[pause 10 ms]
+can fd 1m 5m
+gap 10ms
+count 500
+
+[pause 12 ms]
+can fd 1m 5m
+gap 12ms
+count 500
+
+[pause 15 ms]
+can fd 1m 5m
+gap 15ms
+count 500
+
+[pause 20 ms]
+can fd 1m 5m
+gap 20ms
+count 500
+
+[pause 25 ms]
+can fd 1m 5m
+gap 25ms
+count 400
+
+[pause 50 ms]
+can fd 1m 5m
+gap 50ms
+count 200
+
+[pause 200 ms]
+can fd 1m 5m
+gap 200ms
+count 50
+
+[pause 1 s]
+can fd 1m 5m
+gap 1s
+count 10
+
+[random pause 1 to 40 ms]
+can fd 1m 5m
+gap 1ms 40ms
+count 1000
+
+[burst of 5 after 30 ms]      # is only the first frame lost?
+can fd 1m 5m
+burst 5 30ms
+count 1000
+
+[no bit rate switch, pause 25 ms]
+can fd 1m 5m
+frame fd
+gap 25ms
+count 400
+
+[classic 1M, pause 25 ms]
+can classic 1m
+gap 25ms
+count 400
+
+[classic 125k, pause 25 ms]
+can classic 125k
+gap 25ms
+count 400

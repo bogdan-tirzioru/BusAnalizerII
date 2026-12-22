@@ -13,7 +13,7 @@ pipeline {
            description: 'Git branch pattern or refs/tags/<tag>')
     booleanParam(name: 'RUN_HIL', defaultValue: false,
            description: 'After the build, flash the board with J-Link, capture its console and check it (hil/README.md)')
-    choice(name: 'HIL_PROFILE', choices: ['hyperram', 'boot', 'can', 'can_iso', 'usb', 'combined', 'socketcan'],
+    choice(name: 'HIL_PROFILE', choices: ['hyperram', 'boot', 'can', 'can_iso', 'usb', 'combined', 'socketcan', 'can_suite'],
            description: 'Pass/fail rules: hil/expect/<profile>.rules')
     string(name: 'HIL_SECONDS', defaultValue: '30',
            description: 'Console capture length in seconds (a profile may stop earlier)')
@@ -25,6 +25,10 @@ pipeline {
            description: 'socketcan profile: nominal bit rate set from Linux (ip link)')
     string(name: 'HIL_CAN_DBITRATE', defaultValue: '5000000',
            description: 'socketcan profile: data bit rate set from Linux (ip link)')
+    choice(name: 'HIL_CAN_SUITE', choices: ['smoke', 'quiet_bus', 'formats', 'bitrates', 'limits'],
+           description: 'can_suite profile: scenarios in hil/suites/<name>.suite; HIL_CANGEN_CMDS and HIL_SECONDS are not used')
+    choice(name: 'HIL_CAN_CHANNELS', choices: ['both', 'j4', 'j5'],
+           description: 'can_suite profile: channels that must receive every frame')
     string(name: 'JLINK_SERIAL', defaultValue: '',
            description: 'J-Link probe serial number (empty: find the probe wired to the board)')
     string(name: 'HIL_BOARD_UID', defaultValue: '002B0007-31395113-39393533',
@@ -32,7 +36,7 @@ pipeline {
     string(name: 'HIL_CONSOLE_PORT', defaultValue: '/dev/serial/by-id/usb-FTDI_FT232R_USB_UART_A50285BI-if00-port0',
            description: 'BusAnalizerII USART1 console (SV1) USB-UART')
     string(name: 'HIL_CANGEN_PORT', defaultValue: '',
-           description: 'generator_CAN USART1 USB-UART (empty: the only CH340 connected)')
+           description: 'generator_CAN serial port (empty: its own USB port, or else the only CH340 connected)')
     booleanParam(name: 'STOP_GDB_SERVER', defaultValue: false,
            description: 'Stop a running scripts/jlink-remote.sh GDB server so it frees the probe')
   }
@@ -115,6 +119,8 @@ sha256sum "$elf" | tee firmware.sha256
             "HIL_USB_SECONDS=${params.HIL_USB_SECONDS ?: '15'}",
             "HIL_CAN_BITRATE=${params.HIL_CAN_BITRATE ?: '1000000'}",
             "HIL_CAN_DBITRATE=${params.HIL_CAN_DBITRATE ?: '5000000'}",
+            "HIL_CAN_SUITE=${params.HIL_CAN_SUITE ?: 'smoke'}",
+            "HIL_CAN_CHANNELS=${params.HIL_CAN_CHANNELS ?: 'both'}",
             "JLINK_SERIAL=${params.JLINK_SERIAL ?: ''}",
             "HIL_BOARD_UID=${params.HIL_BOARD_UID ?: ''}",
             "HIL_CONSOLE_PORT=${params.HIL_CONSOLE_PORT ?: '/dev/serial/by-id/usb-FTDI_FT232R_USB_UART_A50285BI-if00-port0'}",

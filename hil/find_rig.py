@@ -2,7 +2,8 @@
 """Find the rig's devices by what they are, not by which USB port they are in.
 
   find_rig.py cangen
-      Print the serial port of the CAN generator (BA1): the only CH340
+      Print the serial port of the CAN generator (BA1): its own USB port,
+      found by the product name, or with older firmware the only CH340
       (1a86:7523) connected. Fails when there is none or more than one.
 
   find_rig.py jlink --jlink-exe JLinkExe [--serial N] [--board-uid UID]
@@ -26,6 +27,7 @@ import sys
 import time
 
 CH340 = ("1a86", "7523")
+CANGEN_PRODUCT = "BusAnalizer CAN generator"  # generator_CAN usbd_desc.c
 SEGGER_VID = "1366"
 DEV_ID_H735 = 0x483  # STM32H72x/H73x; BA1 is an STM32H750, 0x450
 DBGMCU_IDCODE = 0x5C001000
@@ -56,7 +58,7 @@ def usb_parent(tty):
 
 
 def stable_name(tty):
-    """The /dev/serial/by-path name (shows the USB port) or /dev/ttyUSBx."""
+    """The /dev/serial/by-path name (shows the USB port) or /dev/ttyXXXx."""
     for link in sorted(glob.glob("/dev/serial/by-path/*")):
         if os.path.realpath(link) == f"/dev/{tty}" and "-usbv" not in link:
             return link
@@ -65,6 +67,21 @@ def stable_name(tty):
 
 def cmd_cangen(_args):
     found = []
+    for path in sorted(glob.glob("/sys/class/tty/ttyACM*")):
+        tty = os.path.basename(path)
+        d = usb_parent(tty)
+        if d and read(f"{d}/product") == CANGEN_PRODUCT:
+            found.append(stable_name(tty))
+    if len(found) == 1:
+        print(found[0])
+        return 0
+    if found:
+        say(f"ERROR: {len(found)} CAN generators connected. Unplug the others "
+            "or set HIL_CANGEN_PORT to one of:")
+        for name in found:
+            say(f"  {name}")
+        return 1
+
     for path in sorted(glob.glob("/sys/class/tty/ttyUSB*")):
         tty = os.path.basename(path)
         d = usb_parent(tty)
@@ -74,7 +91,8 @@ def cmd_cangen(_args):
         print(found[0])
         return 0
     if not found:
-        say("ERROR: CAN generator not found: no CH340 (1a86:7523) serial port. "
+        say("ERROR: CAN generator not found: neither its own USB port nor a "
+            "CH340 (1a86:7523) serial port. "
             "Plug it in, or replug it.")
     else:
         say(f"ERROR: {len(found)} CH340 serial ports, cannot tell which one is "
