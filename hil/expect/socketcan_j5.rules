@@ -1,0 +1,8 @@
+# socketcan profile with HIL_CAN_CHANNELS=j5: only J5 is opened, J4 must stay
+# stopped (one-channel CPU load).
+include  socketcan_common.rules
+require  gs_usb ch1 \(J5\): bittiming .* OK
+require  gs_usb ch1 \(J5\): start listen-only FD OK
+forbid   gs_usb ch0 \(J4\): start
+require  GSUSB j4fps=0 j5fps=[1-9]
+forbid   GSUSB j4fps=[1-9]

@@ -83,7 +83,7 @@ Build with parameters, tick `RUN_HIL`, pick a profile:
 | `can_iso` | `can` + at least 1000 frames on J5 (`CANCH j5rx=`), 0 J5 errors/FIFO lost | `BA2_ENABLE_CAN_ISO=1`, generator wired to J5, `HIL_CANGEN_CMDS` set |
 | `usb` | `boot` lines + USB HS init, `speed=HS`, then a host-side CDC echo after the capture | `BA2_ENABLE_USB=1`, J1 cabled to the rig PC |
 | `combined` | `usb` + `can_iso`, with the CDC echo (`HIL_USB_SECONDS`, default 15) running during the CAN capture | all of the above with `BA2_USB_CLASS=BA2_USB_CLASS_CDC` |
-| `socketcan` | USB HS gs_usb: Linux brings the BA2 interfaces up listen-only (`HIL_CAN_BITRATE`/`HIL_CAN_DBITRATE`, default 1M/2M) and `hil/socketcan_check.py` counts the generator frames on J4 and J5 for `HIL_USB_SECONDS`: at least 1000 each, no counter gaps, no kernel RX drops; console shows both channels started and no drops/FIFO lost | `BA2_USB_CLASS=BA2_USB_CLASS_GS_USB` (default), `BA2_ENABLE_CAN_ISO=1`, J1 cabled, generator running, one-time setup below |
+| `socketcan` | USB HS gs_usb: Linux brings the BA2 interfaces up listen-only (`HIL_CAN_BITRATE`/`HIL_CAN_DBITRATE`, default 1M/2M) and `hil/socketcan_check.py` counts the generator frames on J4 and J5 for `HIL_USB_SECONDS`: at least 1000 each, no counter gaps, no kernel RX drops; console shows both channels started and no drops/FIFO lost. `HIL_CAN_CHANNELS=j4` or `j5` opens only that channel and checks that the other stays stopped, to see the CPU load of one channel | `BA2_USB_CLASS=BA2_USB_CLASS_GS_USB` (default), `BA2_ENABLE_CAN_ISO=1`, J1 cabled, generator running, one-time setup below |
 
 The `can` and `can_iso` profiles also need the board's HyperRAM capture
 sequence check (`HYPERRAM CAPTURE VERIFY: PASS`), which prints after 100,000

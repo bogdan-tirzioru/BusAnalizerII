@@ -23,6 +23,8 @@
 #                      (socketcan profile: length of the SocketCAN receive)
 #   HIL_CAN_BITRATE    socketcan profile: nominal bit rate         [1000000]
 #   HIL_CAN_DBITRATE   socketcan profile: data bit rate            [2000000]
+#   HIL_CAN_CHANNELS   socketcan profile: both, j4 or j5; a channel left out
+#                      stays stopped                            [both]
 #   HIL_IP_CMD         socketcan profile: how to run ip link   [sudo -n ip]
 #   HIL_LOCK_FILE                                   [/tmp/busanalizer-hil.lock]
 #   HIL_LOCK_WAIT      seconds to wait for the lock            [900]
@@ -45,8 +47,16 @@ HIL_LOCK_WAIT="${HIL_LOCK_WAIT:-900}"
 HIL_USB_SECONDS="${HIL_USB_SECONDS:-15}"
 HIL_CAN_BITRATE="${HIL_CAN_BITRATE:-1000000}"
 HIL_CAN_DBITRATE="${HIL_CAN_DBITRATE:-2000000}"
+HIL_CAN_CHANNELS="${HIL_CAN_CHANNELS:-both}"
 
 rules="$here/expect/${HIL_PROFILE}.rules"
+if [[ "$HIL_PROFILE" == socketcan ]]; then
+  case "$HIL_CAN_CHANNELS" in
+    both) ;;
+    j4|j5) rules="$here/expect/socketcan_${HIL_CAN_CHANNELS}.rules" ;;
+    *) echo "ERROR: HIL_CAN_CHANNELS must be both, j4 or j5"; exit 2 ;;
+  esac
+fi
 mkdir -p "$out"
 out="$(cd "$out" && pwd)"
 image="$(cd "$(dirname "$image")" && pwd)/$(basename "$image")"
@@ -90,6 +100,7 @@ fi
 {
   echo "profile=$HIL_PROFILE"
   echo "seconds=$HIL_SECONDS"
+  if [[ "$HIL_PROFILE" == socketcan ]]; then echo "can_channels=$HIL_CAN_CHANNELS"; fi
   echo "image=$image"
   echo "image_sha256=$(sha256sum "$image" | cut -d' ' -f1)"
   echo "console=$HIL_CONSOLE_PORT ($(readlink -f "$HIL_CONSOLE_PORT"))"
@@ -167,6 +178,7 @@ elif [[ "$HIL_PROFILE" == socketcan ]]; then
   echo "Starting host-side SocketCAN receive (${HIL_USB_SECONDS}s) during the capture..."
   python3 -I "$here/socketcan_check.py" --wait 20 --seconds "$HIL_USB_SECONDS" \
     --bitrate "$HIL_CAN_BITRATE" --dbitrate "$HIL_CAN_DBITRATE" \
+    --channels "$HIL_CAN_CHANNELS" \
     --out "$out/socketcan.txt" > "$out/socketcan.stdout" 2>&1 &
   usb_pid=$!
 fi

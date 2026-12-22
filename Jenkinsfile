@@ -25,6 +25,8 @@ pipeline {
            description: 'socketcan profile: nominal bit rate set from Linux (ip link)')
     string(name: 'HIL_CAN_DBITRATE', defaultValue: '2000000',
            description: 'socketcan profile: data bit rate set from Linux (ip link)')
+    choice(name: 'HIL_CAN_CHANNELS', choices: ['both', 'j4', 'j5'],
+           description: 'socketcan profile: channels to open, e.g. j4 alone for its CPU load')
     string(name: 'JLINK_SERIAL', defaultValue: '',
            description: 'J-Link probe serial number (empty: find the probe wired to the board)')
     string(name: 'HIL_BOARD_UID', defaultValue: '002B0007-31395113-39393533',
@@ -115,6 +117,7 @@ sha256sum "$elf" | tee firmware.sha256
             "HIL_USB_SECONDS=${params.HIL_USB_SECONDS ?: '15'}",
             "HIL_CAN_BITRATE=${params.HIL_CAN_BITRATE ?: '1000000'}",
             "HIL_CAN_DBITRATE=${params.HIL_CAN_DBITRATE ?: '2000000'}",
+            "HIL_CAN_CHANNELS=${params.HIL_CAN_CHANNELS ?: 'both'}",
             "JLINK_SERIAL=${params.JLINK_SERIAL ?: ''}",
             "HIL_BOARD_UID=${params.HIL_BOARD_UID ?: ''}",
             "HIL_CONSOLE_PORT=${params.HIL_CONSOLE_PORT ?: '/dev/serial/by-id/usb-FTDI_FT232R_USB_UART_A50285BI-if00-port0'}",

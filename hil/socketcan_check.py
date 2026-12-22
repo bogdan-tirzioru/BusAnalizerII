@@ -12,7 +12,8 @@ USB product string), configures them as listen-only CAN FD receivers with
 
   socketcan_check.py [--wait 20] [--seconds 15] [--bitrate 1000000]
                      [--dbitrate 2000000] [--sample-point 0.875]
-                     [--dsample-point 0.8] [--channels 2] [--min-frames 1000]
+                     [--dsample-point 0.8] [--channels both|j4|j5]
+                     [--min-frames 1000]
                      [--ip "sudo -n ip"] [--out result.txt]
 
 `ip link set` needs CAP_NET_ADMIN: on the rig the jenkins user runs it
@@ -22,6 +23,7 @@ through a sudoers rule (hil/README.md). Exit 0 = pass, 1 = fail,
 import argparse, glob, os, select, shlex, socket, struct, subprocess, time
 
 PRODUCT = "BusAnalyzerII gs_usb"
+CHANNELS = 2  # ch0 = J4, ch1 = J5
 CAN_RAW_FD_FRAMES = 5
 SOL_CAN_RAW = getattr(socket, "SOL_CAN_RAW", 101)
 CANFD_MTU = 72
@@ -66,7 +68,8 @@ def main():
     ap.add_argument("--sample-point", default="0.875")
     ap.add_argument("--dsample-point", default="0.8")
     ap.add_argument("--fd", default="on", choices=["on", "off"])
-    ap.add_argument("--channels", type=int, default=2)
+    ap.add_argument("--channels", default="both", choices=["both", "j4", "j5"],
+                    help="which channels to open; the others stay down")
     ap.add_argument("--min-frames", type=int, default=1000)
     ap.add_argument("--ip", default=os.environ.get("HIL_IP_CMD", "sudo -n ip"))
     ap.add_argument("--out")
@@ -88,12 +91,12 @@ def main():
     ifaces = []
     while time.time() < end:
         ifaces = find_ifaces()
-        if len(ifaces) >= a.channels:
+        if len(ifaces) >= CHANNELS:
             break
         time.sleep(0.5)
-    if len(ifaces) < a.channels:
+    if len(ifaces) < CHANNELS:
         log(f"ERROR: found {len(ifaces)} BusAnalyzerII gs_usb interface(s) "
-            f"{[i[0] for i in ifaces]}, expected {a.channels} "
+            f"{[i[0] for i in ifaces]}, expected {CHANNELS} "
             "(is gs_usb loaded? `sudo modprobe gs_usb`)")
         return done(2)
     usb = ifaces[0][2]
@@ -101,7 +104,8 @@ def main():
         f"{read(os.path.join(usb, 'idVendor'))}:{read(os.path.join(usb, 'idProduct'))} "
         f"'{read(os.path.join(usb, 'product'))}' serial {read(os.path.join(usb, 'serial'))} "
         f"speed {read(os.path.join(usb, 'speed'))} Mbit/s")
-    ifaces = ifaces[:a.channels]
+    if a.channels != "both":
+        ifaces = [i for i in ifaces if i[1] == (0 if a.channels == "j4" else 1)]
 
     ip = shlex.split(a.ip)
     for ifname, ch, _ in ifaces:
