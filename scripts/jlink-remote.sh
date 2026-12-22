@@ -3,7 +3,7 @@ set -u
 
 JLINK_BIN_DIR="$HOME/.eclipse/com.st.stm32cube.ide.mcu.rcp.product_1.11.0_139060369_linux_gtk_x86_64/plugins/com.st.stm32cube.ide.mcu.externaltools.jlink.linux64_2.5.0.202506031126/tools/bin"
 JLINK_SERVER="$JLINK_BIN_DIR/JLinkGDBServerCLExe"
-JLINK_SERIAL="269304348"
+JLINK_SERIAL="${JLINK_SERIAL:-269304348}"
 DEVICE="STM32H735ZG"
 SPEED="4000"
 GDB_PORT="19020"

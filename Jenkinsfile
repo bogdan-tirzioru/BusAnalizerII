@@ -25,12 +25,14 @@ pipeline {
            description: 'socketcan profile: nominal bit rate set from Linux (ip link)')
     string(name: 'HIL_CAN_DBITRATE', defaultValue: '2000000',
            description: 'socketcan profile: data bit rate set from Linux (ip link)')
-    string(name: 'JLINK_SERIAL', defaultValue: '269304348',
-           description: 'J-Link probe serial number (empty: the only probe connected)')
+    string(name: 'JLINK_SERIAL', defaultValue: '',
+           description: 'J-Link probe serial number (empty: find the probe wired to the board)')
+    string(name: 'HIL_BOARD_UID', defaultValue: '002B0007-31395113-39393533',
+           description: 'Unique ID of the board to flash, as in board_id.c (default: Rev B #1); "any" accepts any STM32H72x/H73x')
     string(name: 'HIL_CONSOLE_PORT', defaultValue: '/dev/serial/by-id/usb-FTDI_FT232R_USB_UART_A50285BI-if00-port0',
            description: 'BusAnalizerII USART1 console (SV1) USB-UART')
-    string(name: 'HIL_CANGEN_PORT', defaultValue: '/dev/serial/by-path/pci-0000:02:00.0-usb-0:8.3:1.0-port0',
-           description: 'generator_CAN USART1 USB-UART')
+    string(name: 'HIL_CANGEN_PORT', defaultValue: '',
+           description: 'generator_CAN USART1 USB-UART (empty: the only CH340 connected)')
     booleanParam(name: 'STOP_GDB_SERVER', defaultValue: false,
            description: 'Stop a running scripts/jlink-remote.sh GDB server so it frees the probe')
   }
@@ -114,8 +116,9 @@ sha256sum "$elf" | tee firmware.sha256
             "HIL_CAN_BITRATE=${params.HIL_CAN_BITRATE ?: '1000000'}",
             "HIL_CAN_DBITRATE=${params.HIL_CAN_DBITRATE ?: '2000000'}",
             "JLINK_SERIAL=${params.JLINK_SERIAL ?: ''}",
+            "HIL_BOARD_UID=${params.HIL_BOARD_UID ?: ''}",
             "HIL_CONSOLE_PORT=${params.HIL_CONSOLE_PORT ?: '/dev/serial/by-id/usb-FTDI_FT232R_USB_UART_A50285BI-if00-port0'}",
-            "HIL_CANGEN_PORT=${params.HIL_CANGEN_PORT ?: '/dev/serial/by-path/pci-0000:02:00.0-usb-0:8.3:1.0-port0'}",
+            "HIL_CANGEN_PORT=${params.HIL_CANGEN_PORT ?: ''}",
             "STOP_GDB_SERVER=${params.STOP_GDB_SERVER ? '1' : '0'}",
           ]) {
             sh '''#!/usr/bin/env bash

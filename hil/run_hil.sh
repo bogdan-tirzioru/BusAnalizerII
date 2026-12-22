@@ -13,7 +13,8 @@
 #   HIL_SECONDS        console capture length                  [30]
 #   HIL_CONSOLE_PORT   BA2 USART1 console (SV1)        [/dev/hil-ba2-console]
 #   HIL_CONSOLE_BAUD                                           [115200]
-#   HIL_CANGEN_PORT    BA1 generator_CAN USART1            [/dev/hil-cangen]
+#   HIL_CANGEN_PORT    BA1 generator_CAN USART1
+#                      [empty: the only CH340 connected, see find_rig.py]
 #   HIL_CANGEN_CMDS    generator commands, one per line; empty = skip CAN
 #                      generator. Example: $'can fd 1m 5m\n50'
 #   HIL_CANGEN_STOP    command sent after the capture ['0' = pause traffic]
@@ -25,7 +26,7 @@
 #   HIL_IP_CMD         socketcan profile: how to run ip link   [sudo -n ip]
 #   HIL_LOCK_FILE                                   [/tmp/busanalizer-hil.lock]
 #   HIL_LOCK_WAIT      seconds to wait for the lock            [900]
-#   JLINK_*, STOP_GDB_SERVER: see flash_jlink.sh
+#   JLINK_*, HIL_BOARD_UID, STOP_GDB_SERVER: see flash_jlink.sh
 set -euo pipefail
 
 image="${1:?usage: run_hil.sh <firmware.hex|.elf> <out-dir>}"
@@ -36,7 +37,7 @@ HIL_PROFILE="${HIL_PROFILE:-hyperram}"
 HIL_SECONDS="${HIL_SECONDS:-30}"
 HIL_CONSOLE_PORT="${HIL_CONSOLE_PORT:-/dev/hil-ba2-console}"
 HIL_CONSOLE_BAUD="${HIL_CONSOLE_BAUD:-115200}"
-HIL_CANGEN_PORT="${HIL_CANGEN_PORT:-/dev/hil-cangen}"
+HIL_CANGEN_PORT="${HIL_CANGEN_PORT:-}"
 HIL_CANGEN_CMDS="${HIL_CANGEN_CMDS:-}"
 HIL_CANGEN_STOP="${HIL_CANGEN_STOP:-0}"
 HIL_LOCK_FILE="${HIL_LOCK_FILE:-/tmp/busanalizer-hil.lock}"
@@ -66,6 +67,10 @@ echo "Rig lock acquired."
 fail=0
 [[ -f "$rules" ]] || { echo "ERROR: no rule file $rules"; fail=1; }
 [[ -f "$image" ]] || { echo "ERROR: no image $image"; fail=1; }
+if [[ -n "$HIL_CANGEN_CMDS" && -z "$HIL_CANGEN_PORT" ]]; then
+  HIL_CANGEN_PORT="$(python3 -I "$here/find_rig.py" cangen)" || exit 2
+  echo "CAN generator found: $HIL_CANGEN_PORT"
+fi
 for port in "$HIL_CONSOLE_PORT" ${HIL_CANGEN_CMDS:+"$HIL_CANGEN_PORT"}; do
   if [[ ! -e "$port" ]]; then
     echo "ERROR: serial port $port is missing (see hil/README.md, udev rules)"; fail=1
