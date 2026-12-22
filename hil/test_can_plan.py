@@ -33,14 +33,24 @@ def make_plan(commands):
 
 def raw(frame):
     can_id = frame.id | (0x80000000 if frame.ext else 0)
-    size, flags = (8, 0) if frame.kind == "classic" else (64, 4 | (frame.kind == "brs"))
+    if frame.kind == "remote":
+        can_id |= 0x40000000
+    size, flags = (8, 0) if frame.kind in ("classic", "remote") else (64, 4 | (frame.kind == "brs"))
     return struct.pack("=IBB2x", can_id, len(frame.data), flags) + frame.data.ljust(size, b"\0")
+
+
+def firmware_row(f):
+    data = f"R{len(f.data)}" if f.kind == "remote" else f.data.hex().upper()
+    return (f"{f.id:X} {int(f.ext)} {int(f.kind in ('fd', 'brs'))} "
+            f"{int(f.kind == 'brs')} {data}")
 
 
 def test_against_firmware(binary):
     for commands in (["can fd 1m 5m"],
                      ["can fd 1m 5m", "len all", "frame mix", "id 000 7ff"],
                      ["can fd 1m 5m", "len 5 48", "data random", "id ext 5 9"],
+                     ["can fd 1m 5m", "frame remote", "id 100 1ff"],
+                     ["can classic 1m", "len all", "frame mix", "id ext 0 9"],
                      ["can classic 1m", "len all", "data aa", "id 1ffffff0 1fffffff"]):
         plan = make_plan(commands)
         args = ["classic"] if not plan.fd else []
@@ -49,9 +59,7 @@ def test_against_firmware(binary):
         rows = text.splitlines()
         assert len(rows) == 5000
         for n, row in enumerate(rows):
-            f = plan.frame(n)
-            want = (f"{f.id:X} {int(f.ext)} {int(f.kind != 'classic')} "
-                    f"{int(f.kind == 'brs')} {f.data.hex().upper()}")
+            want = firmware_row(plan.frame(n))
             assert row.strip() == want.strip(), (commands, n, row, want)
     print("firmware and can_plan.py build the same frames")
 
@@ -66,9 +74,7 @@ def test_suites_against_firmware(binary):
             text = subprocess.run([binary, "frames", "300", *args, *what],
                                   check=True, capture_output=True, text=True).stdout
             for i, row in enumerate(text.splitlines()):
-                f = s.plan.frame(i)
-                want = (f"{f.id:X} {int(f.ext)} {int(f.kind != 'classic')} "
-                        f"{int(f.kind == 'brs')} {f.data.hex().upper()}")
+                want = firmware_row(s.plan.frame(i))
                 assert row.strip() == want.strip(), (path, s.name, i, row, want)
             n += 1
     print(f"firmware agrees on the frames of all {n} scenarios")
@@ -91,6 +97,14 @@ def test_result():
     assert (r.missing, r.wrong, r.repeated) == (1, 1, 0)
     r = can_suite.Result(plan, frames[:60] + frames[59:])
     assert (r.missing, r.wrong, r.repeated) == (0, 0, 1)
+
+    for commands in (["len all", "id 100 13f"], ["len all", "frame mix"]):
+        plan = make_plan(["can classic 1m", "frame remote", *commands, "count 1000"])
+        frames = [(n * 0.001, raw(plan.frame(n))) for n in range(1000)]
+        assert can_suite.Result(plan, frames).ok
+        lost = {0, 13, 500, 501, 999}
+        r = can_suite.Result(plan, [f for n, f in enumerate(frames) if n not in lost])
+        assert set(range(1000)) - set(r.received) == lost and not r.wrong
     print("lost, damaged and repeated frames are counted")
 
 
