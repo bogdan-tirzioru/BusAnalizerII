@@ -25,6 +25,7 @@
 /* USER CODE BEGIN Includes */
 #include <stdio.h>
 #include "console.h"
+#include "cpu_load.h"
 #include "can_sniffer.h"
 #include "sd_test.h"
 #include "fatfs_test.h"
@@ -195,6 +196,7 @@ int main(void)
   uint32_t can_stats_tick = HAL_GetTick();
   uint64_t previous_capture_cycles = 0U;
   uint32_t previous_measured_frames = 0U;
+  CPU_Load_Start();
   while (1)
   {
     /* USER CODE END WHILE */
@@ -216,6 +218,17 @@ int main(void)
       if ((now - can_stats_tick) >= 1000U)
       {
           can_stats_tick = now;
+          CPU_LoadStats cpu;
+          CPU_Load_SnapshotAndReset(&cpu);
+          Console_Printf(
+              "CPU load=%lu.%lu%% usbIrq=%lu.%lu%% loops=%lu min=%lu max=%lu\r\n",
+              (unsigned long)(cpu.load_permille / 10U),
+              (unsigned long)(cpu.load_permille % 10U),
+              (unsigned long)(cpu.usb_irq_permille / 10U),
+              (unsigned long)(cpu.usb_irq_permille % 10U),
+              (unsigned long)cpu.loops,
+              (unsigned long)cpu.min_cycles,
+              (unsigned long)cpu.max_cycles);
 #if BA2_ENABLE_USB
           USB_Device_ReportState();
 #endif
@@ -271,6 +284,7 @@ int main(void)
               (unsigned long)CAN_Sniffer_GetChannelBusErrorCount(CAN_SNIFFER_CHANNEL_2));
 #endif
       }
+      CPU_Load_LoopTick();
   }
   /* USER CODE END 3 */
 }
