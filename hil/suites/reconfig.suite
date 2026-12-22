@@ -1,0 +1,135 @@
+# Changing settings between runs, one channel at a time, and receivers that are
+# set up wrong. A wrong receiver must deliver nothing, must not disturb the other
+# channel, and must work again right after it is corrected.
+
+[FD 1M/5M]
+can fd 1m 5m
+rate 1000
+count 500
+
+[classic 125k after FD]
+can classic 125k
+rate 500
+count 500
+
+[FD 125k/5M]
+can fd 125k 5m
+rate 500
+count 500
+
+[classic 1M after FD]
+can classic 1m
+rate 1000
+count 500
+
+[FD 1M/1M]
+can fd 1m 1m
+rate 1000
+count 500
+
+[FD 1M/5M again]
+can fd 1m 5m
+rate 1000
+count 500
+
+[one frame only]
+can fd 1m 5m
+rate 1000
+count 1
+
+[J4 alone, J5 off]
+can fd 1m 5m
+rate 2000
+count 4000
+@channels j4
+
+[J5 alone, J4 off]
+can fd 1m 5m
+rate 2000
+count 4000
+@channels j5
+
+[both on again]
+can fd 1m 5m
+rate 2000
+count 4000
+
+[FD receiver on a classic 500k bus]
+can classic 500k
+rate 1000
+count 2000
+@listen both can fd 500k 2m
+
+[FD receiver on a classic 1M bus]
+can classic 1m
+len all
+rate 2000
+count 4500
+@listen both can fd 1m 5m
+
+[wrong nominal rate: 500k on a 1M bus]
+can classic 1m
+rate 1000
+count 2000
+@listen both can classic 500k
+@expect both none
+
+[right again, classic 1M]
+can classic 1m
+rate 1000
+count 2000
+
+[wrong nominal rate: 1M on a 500k bus]
+can classic 500k
+rate 1000
+count 2000
+@listen both can classic 1m
+@expect both none
+
+[right again, classic 500k]
+can classic 500k
+rate 1000
+count 2000
+
+[wrong data rate: 2M on a 5M bus]
+can fd 1m 5m
+rate 1000
+count 2000
+@listen both can fd 1m 2m
+@expect both none
+
+[right again, FD 1M/5M]
+can fd 1m 5m
+rate 1000
+count 2000
+
+[classic receiver on an FD bus]
+can fd 1m 5m
+rate 1000
+count 2000
+@listen both can classic 1m
+@expect both none
+
+[right again, FD 1M/5M (2)]
+can fd 1m 5m
+rate 1000
+count 2000
+
+[J5 wrong, J4 must not notice]
+can fd 1m 5m
+rate 2000
+count 4000
+@listen j5 can classic 500k
+@expect j5 none
+
+[J4 wrong, J5 must not notice]
+can fd 1m 5m
+rate 2000
+count 4000
+@listen j4 can classic 500k
+@expect j4 none
+
+[both right at full load]
+can fd 1m 5m
+100
+count 14000

@@ -120,6 +120,15 @@ class Plan:
             counter += step
         return None
 
+    def pause_before(self, counter):
+        """Shortest planned quiet time in seconds before a frame."""
+        if self.pace[0] == "burst":
+            return self.pace[2] if counter % self.pace[1] == 0 else 0.0
+        if self.pace[0] == "stress" and self.pace[1] == 100:
+            return 0.0
+        fps = self.pace[1] * (STRESS_FPS / 100 if self.pace[0] == "stress" else 1)
+        return 1 / fps
+
     def duration(self):
         """Rough run time in seconds, on the long side."""
         nominal = 60 / self.bitrate

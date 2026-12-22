@@ -1,0 +1,76 @@
+# Traffic shaped like common CAN networks: bit rate, ID range, lengths and rate.
+# The IDs run in order and the payload is the test pattern, not real protocol data.
+
+[CANopen, 125k]
+can classic 125k
+id 080 77f
+len all
+rate 700
+count 3500
+
+[CANopen, 1M]
+can classic 1m
+id 080 77f
+len all
+rate 4000
+count 16128
+
+[J1939 truck, 250k]
+can classic 250k
+id 18fef000 18feffff
+rate 1200
+count 4096
+
+[J1939 truck, 500k]
+can classic 500k
+id cf00400 cf004ff
+rate 2400
+count 7168
+
+[car, classic 500k]
+can classic 500k
+id 000 7ff
+len 1 8
+rate 2400
+count 16384
+
+[diagnostics 11-bit, blocks of 8 frames]
+can classic 500k
+id 7e0 7ef
+burst 8 5ms
+count 4000
+
+[diagnostics 29-bit, blocks of 8 frames]
+can classic 500k
+id 18da00f1 18da0ff1
+data random
+burst 8 5ms
+count 4000
+
+[car, FD 500k/2M]
+can fd 500k 2m
+id 000 7ff
+len 8 64
+rate 1500
+count 16384
+
+[car, FD 500k/5M, blocks of 32]
+can fd 500k 5m
+id 600 6ff
+data random
+burst 32 5ms
+count 8192
+
+[J1939 on CAN FD, 500k/2M]
+can fd 500k 2m
+id 18fef000 18feffff
+rate 1200
+count 4096
+
+[classic and FD nodes on one bus, 500k/2M]
+can fd 500k 2m
+id 100 1ff
+len 1 8
+frame mix
+rate 1500
+count 6144

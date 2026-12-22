@@ -25,7 +25,7 @@ pipeline {
            description: 'socketcan profile: nominal bit rate set from Linux (ip link)')
     string(name: 'HIL_CAN_DBITRATE', defaultValue: '5000000',
            description: 'socketcan profile: data bit rate set from Linux (ip link)')
-    choice(name: 'HIL_CAN_SUITE', choices: ['smoke', 'quiet_bus', 'formats', 'bitrates', 'limits'],
+    choice(name: 'HIL_CAN_SUITE', choices: ['smoke', 'full', 'quiet_bus', 'formats', 'bitrates', 'bit_patterns', 'rates_lengths', 'load', 'networks', 'reconfig', 'limits', 'soak'],
            description: 'can_suite profile: scenarios in hil/suites/<name>.suite; HIL_CANGEN_CMDS and HIL_SECONDS are not used')
     choice(name: 'HIL_CAN_CHANNELS', choices: ['both', 'j4', 'j5'],
            description: 'can_suite profile: channels that must receive every frame')
@@ -109,7 +109,7 @@ sha256sum "$elf" | tee firmware.sha256
     stage('Hardware test') {
       when { expression { return params.RUN_HIL == true } }
       steps {
-        timeout(time: 25, unit: 'MINUTES') {
+        timeout(time: 60, unit: 'MINUTES') {
           // run_hil.sh holds an flock on the rig for the whole run, so a
           // manual run and a Jenkins run never flash the board at once.
           withEnv([
@@ -127,7 +127,8 @@ sha256sum "$elf" | tee firmware.sha256
             "HIL_CANGEN_PORT=${params.HIL_CANGEN_PORT ?: ''}",
             "STOP_GDB_SERVER=${params.STOP_GDB_SERVER ? '1' : '0'}",
           ]) {
-            sh '''#!/usr/bin/env bash
+            script {
+              def rc = sh returnStatus: true, script: '''#!/usr/bin/env bash
 set -euo pipefail
 elf=$(find "$PROJECT_NAME/Debug" -maxdepth 1 -type f -name '*.elf' -print -quit)
 test -n "$elf"
@@ -135,6 +136,13 @@ mkdir -p hil-out
 "$GNU_ARM_BIN/arm-none-eabi-objcopy" -O ihex "$elf" hil-out/firmware.hex
 bash hil/run_hil.sh hil-out/firmware.hex hil-out
 '''
+              // 3: can_suite found nothing but faults that are on record.
+              if (rc == 3) {
+                unstable('Only known faults, see hil-out/can-suite.txt')
+              } else if (rc != 0) {
+                error("Hardware test failed (exit code ${rc})")
+              }
+            }
           }
         }
       }

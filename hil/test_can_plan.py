@@ -13,6 +13,7 @@ import pty
 import struct
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import tty
@@ -55,6 +56,24 @@ def test_against_firmware(binary):
     print("firmware and can_plan.py build the same frames")
 
 
+def test_suites_against_firmware(binary):
+    """What every suite sends, first 300 frames, firmware against can_plan.py."""
+    n = 0
+    for path in glob.glob(f"{HERE}/suites/*.suite"):
+        for s in can_suite.load_suite(path):
+            args = ["classic"] if not s.plan.fd else []
+            what = [c for c in s.commands[1:] if c.split()[0] in ("id", "len", "frame", "data")]
+            text = subprocess.run([binary, "frames", "300", *args, *what],
+                                  check=True, capture_output=True, text=True).stdout
+            for i, row in enumerate(text.splitlines()):
+                f = s.plan.frame(i)
+                want = (f"{f.id:X} {int(f.ext)} {int(f.kind != 'classic')} "
+                        f"{int(f.kind == 'brs')} {f.data.hex().upper()}")
+                assert row.strip() == want.strip(), (path, s.name, i, row, want)
+            n += 1
+    print(f"firmware agrees on the frames of all {n} scenarios")
+
+
 def test_result():
     plan = make_plan(["can fd 1m 5m", "len all", "frame mix", "count 2000"])
     frames = [(n * 0.001, raw(plan.frame(n))) for n in range(2000)]
@@ -73,6 +92,71 @@ def test_result():
     r = can_suite.Result(plan, frames[:60] + frames[59:])
     assert (r.missing, r.wrong, r.repeated) == (0, 0, 1)
     print("lost, damaged and repeated frames are counted")
+
+
+def test_known_fault():
+    """Only J4 losses after a quiet bus count as the known fault."""
+    def verdict(commands, lost, step, channel=0, other=True, damage=None):
+        plan = make_plan(commands)
+        n = plan.count
+        good = [(i * step, raw(plan.frame(i))) for i in range(n)]
+        bad = [f for i, f in enumerate(good) if i not in lost]
+        if damage is not None:
+            b = bytearray(bad[damage][1])
+            b[30] ^= 1
+            bad[damage] = (bad[damage][0], bytes(b))
+        results = {channel: can_suite.Result(plan, bad)}
+        if other:
+            results[1 - channel] = can_suite.Result(plan, good)
+        return can_suite.judge("", results, {0: 0, 1: 0})
+
+    quiet = ["can fd 1m 5m", "gap 20ms", "count 100"]
+    busy = ["can fd 1m 5m", "rate 1000", "count 100"]
+    assert verdict(quiet, set(), 0.02) == "PASS"
+    assert verdict(quiet, {0, 7, 8, 99}, 0.02) == "KNOWN"
+    assert verdict(quiet, {7}, 0.02, other=False) == "KNOWN"   # planned pause
+    assert verdict(quiet, {7}, 0.02, channel=1) == "FAIL"      # J5 is healthy
+    assert verdict(quiet, {7}, 0.02, damage=50) == "FAIL"
+    assert verdict(busy, {0}, 0.001) == "KNOWN"                # quiet before the start
+    assert verdict(busy, {7}, 0.001) == "FAIL"
+    assert verdict(busy, {7}, 0.001, other=False) == "FAIL"
+    burst = ["can fd 1m 5m", "burst 5 30ms", "count 100"]
+    assert verdict(burst, {5, 10}, 0.03, other=False) == "KNOWN"
+    assert verdict(burst, {5, 11}, 0.03, other=False) == "FAIL"
+
+    plan = make_plan(quiet)
+    results = {0: can_suite.Result(plan, []), 1: can_suite.Result(plan, [])}
+    assert can_suite.judge("", results, {0: 0, 1: 0}) == "FAIL"   # both channels
+    assert can_suite.judge("", {0: results[0]}, {0: 5}) == "FAIL"  # Linux dropped
+    assert can_suite.judge("GENDONE", {0: results[0]}, {0: 0}) == "FAIL"
+    print("the known J4 fault is told apart from other failures")
+
+
+def test_directives():
+    with tempfile.TemporaryDirectory() as folder:
+        path = f"{folder}/a.suite"
+
+        def load(text):
+            with open(path, "w", encoding="utf-8") as f:
+                f.write(text)
+            return can_suite.load_suite(path)
+
+        s, = load("[x]\ncan fd 1m 5m\ncount 5\n@listen j5 can classic 500k\n@expect j5 none\n")
+        assert s.silent == {1} and list(s.listen) == [1]
+        assert can_suite.bus_settings(s.listen[1])[3] == "500000"
+        got = [(0.0, raw(s.plan.frame(0)))]
+        assert can_suite.Result(s.plan, [], True).ok
+        assert not can_suite.Result(s.plan, got, True).ok
+        assert len(load("@include smoke\n@include limits\n")) > 10
+        for wrong in ("[x]\ncan fd 1m 5m\ncount 5\n@expect j6 none\n",
+                      "[x]\ncan fd 1m 5m\ncount 5\n@listen both gap 5ms\n",
+                      f"@include {path}\n", "@include smoke\ncount 5\n"):
+            try:
+                load(wrong)
+            except ValueError:
+                continue
+            raise AssertionError(wrong)
+    print("suite directives work and mistakes are refused")
 
 
 def test_suites():
@@ -169,8 +253,11 @@ def test_run():
 
 if __name__ == "__main__":
     test_result()
+    test_known_fault()
+    test_directives()
     test_suites()
     test_run()
     if len(sys.argv) > 1:
         test_against_firmware(sys.argv[1])
+        test_suites_against_firmware(sys.argv[1])
     print("all tests passed")
