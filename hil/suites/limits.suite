@@ -1,0 +1,38 @@
+# Looks for the limit of the board: short frames give far more frames per
+# second than the 64-byte frames of the other suites. A FAIL here shows where
+# frames start to get lost; it is not necessarily a fault.
+
+[64 bytes, full load, 30 s]
+can fd 1m 5m
+100
+count 200000
+
+[8 bytes, 5000/s]
+can fd 1m 5m
+len 8
+rate 5000
+count 50000
+
+[8 bytes, 8000/s]
+can fd 1m 5m
+len 8
+rate 8000
+count 80000
+
+[8 bytes, full load]
+can fd 1m 5m
+len 8
+100
+count 100000
+
+[0 bytes, full load]
+can fd 1m 5m
+len 0
+100
+count 100000
+
+[classic 1M, 0 bytes, full load]
+can classic 1m
+len 0
+100
+count 100000

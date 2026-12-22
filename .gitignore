@@ -9,3 +9,6 @@
 # Altium local history
 /layout/busanalizer/History/
 /layout/History/
+
+# Python
+__pycache__/

@@ -1,0 +1,81 @@
+# Frame contents: lengths, types, identifiers and bit patterns.
+
+[every length, FD+BRS]
+can fd 1m 5m
+len all
+rate 2000
+count 3200
+
+[every length, FD without BRS]
+can fd 1m 5m
+len all
+frame fd
+rate 1000
+count 3200
+
+[classic frames on an FD bus]
+can fd 1m 5m
+len all
+frame classic
+rate 2000
+count 3200
+
+[types mixed, 11-bit IDs]
+can fd 1m 5m
+len all
+frame mix
+id 000 03f
+rate 1000
+count 3072
+
+[all 11-bit IDs]
+can fd 1m 5m
+len 8
+id 000 7ff
+rate 2000
+count 4096
+
+[lowest 29-bit IDs]
+can fd 1m 5m
+len 8
+id ext 0 ff
+rate 2000
+count 1024
+
+[highest 29-bit IDs]
+can fd 1m 5m
+len 8
+id 1fffff00 1fffffff
+rate 2000
+count 1024
+
+[payload 00, most stuff bits]
+can fd 1m 5m
+data 00
+rate 1000
+count 3000
+
+[payload FF]
+can fd 1m 5m
+data ff
+rate 1000
+count 3000
+
+[payload 55, most edges]
+can fd 1m 5m
+data 55
+rate 1000
+count 3000
+
+[payload random]
+can fd 1m 5m
+data random
+rate 1000
+count 5000
+
+[classic 1M, 29-bit IDs, random]
+can classic 1m
+id 18daf100 18daf1ff
+data random
+rate 2000
+count 5120

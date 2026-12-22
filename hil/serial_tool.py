@@ -45,6 +45,10 @@ def open_port(path, baud):
     oflag = 0
     lflag = 0
     cflag = termios.CS8 | termios.CREAD | termios.CLOCAL
+    if os.path.basename(os.path.realpath(path)).startswith("ttyACM"):
+        # Drop DTR on close: the CAN generator then stops queueing output
+        # that the next program would read as stale lines.
+        cflag |= termios.HUPCL
     speed = BAUDS[baud]
     cc[termios.VMIN] = 0
     cc[termios.VTIME] = 0
