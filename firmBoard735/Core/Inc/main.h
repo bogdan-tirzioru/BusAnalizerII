@@ -185,10 +185,12 @@ void Error_Handler(void);
 #ifndef BA2_HYPERRAM_PIN_SPEED
 #define BA2_HYPERRAM_PIN_SPEED   0
 #endif
-/* Output drivers of the HyperRAM chip, CR0 bits 14:12: 1 = 115 ohm, the
- * weakest, against the same disturbance when it is read; 0 = chip default. */
+/* Output drivers of the HyperRAM chip, CR0 bits 14:12: 0 = chip default
+ * (34 ohm), 1 = 115, 2 = 67, 3 = 46 ohm. Weaker drivers might disturb CAN less
+ * while the chip is read, but at 1 the full test had 17,177 bad words, all on
+ * DQ4 (Rev B #1, Jenkins #184). Run BA2_HYPERRAM_FULL_TEST after a change. */
 #ifndef BA2_HYPERRAM_DRIVE
-#define BA2_HYPERRAM_DRIVE       1
+#define BA2_HYPERRAM_DRIVE       0
 #endif
 /* HyperRAM clock = 264 MHz / this. 20 = 13.2 MHz, 11 = 24 MHz (CubeMX). */
 #ifndef BA2_HYPERRAM_CLOCK_DIVIDER
