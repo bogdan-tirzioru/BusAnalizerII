@@ -230,6 +230,7 @@ Issues found in design reviews and not yet confirmed. Review each one; move it t
   | 0 (slowest) | 0 | 0 | 0 / 0 | #176 |
 
   Reading does the same through the HyperRAM chip's own output drivers: with constant reads for 60 s, 1,473 / 227 bus errors at 34 Ω (#192) and 2 / 2 at 115 Ω (#201). The CDC build that lost 243 and 230 frames in #168 and #169 lost none with slow pins (#190).
+- **What is left:** 5 minutes of constant reading at full load (3.8 GB, far more than in normal use) still cost 44 of 2,071,292 frames on J4 and none on J5 (#203); without HyperRAM use 0 (#204). Constant recording with a 3 s PC pause in every 10 s lost 0 of 4.13 million (#202).
 - **Not known:** how the noise reaches CAN reception (supply, ground or crosstalk). FD2_CANRX and FD1_CANRX have no HyperRAM line within 0.6 mm on their own layer.
 - **Workaround (firmware, default since 2026-12-23):** `BA2_HYPERRAM_PIN_SPEED` 0, `BA2_HYPERRAM_CLOCK_DIVIDER` 20 (13.2 MHz, the slow pins' limit), `BA2_HYPERRAM_DRIVE` 1 and `BA2_HYPERRAM_DQS_DELAY` 3. The strobe delay is needed: without it the weakest drivers gave wrong bits on DQ4 (#184), with it the full 16 MB test is clean (#198).
 - **Fix for next revision:**

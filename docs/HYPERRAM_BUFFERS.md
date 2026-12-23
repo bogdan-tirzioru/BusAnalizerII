@@ -76,6 +76,9 @@ channels at full load need about 1 MB/s per part. After changing one of the
 `BA2_HYPERRAM_*` settings in `main.h`, run the profiles `hyperram_full` and
 `usb_buffer`.
 
+A small risk stays on J4 at full load while a lot is read back: about one lost
+frame per 90 MB read. A 3 s pause of the PC is about 3 MB.
+
 ## Checking it
 
 The console prints one line per second:

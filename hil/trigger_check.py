@@ -117,7 +117,7 @@ def main():
         ip = shlex.split(a.ip)
 
         for name, commands, trigger, action, want in cases:
-            all_commands = ["can fd 1m 5m", *commands]
+            all_commands = ["can fd 1m 5m", "100", *commands]
             plan = Plan()
             for c in all_commands:
                 plan.command(c)
