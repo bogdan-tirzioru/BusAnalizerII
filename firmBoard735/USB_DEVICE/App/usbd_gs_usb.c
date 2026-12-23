@@ -8,11 +8,14 @@
  */
 #include "usbd_gs_usb.h"
 
+#include "can_buffers.h"
 #include "can_sniffer.h"
+#include "main.h"
 #include "gs_usb_app.h"
 #include "gs_usb_stats.h"
 #include "usbd_core.h"
 #include "usbd_ctlreq.h"
+#include "usbd_ioreq.h"
 
 #include <string.h>
 
@@ -218,6 +221,57 @@ static uint8_t GS_USB_SendBitTimingConstExtended(USBD_HandleTypeDef *pdev,
   return (uint8_t)USBD_CtlSendData(pdev, gs_ctrl_buffer, length);
 }
 
+#if BA2_HYPERRAM_BUFFERS
+static uint8_t GS_USB_Ba2Setup(USBD_HandleTypeDef *pdev,
+                               USBD_SetupReqTypedef *req)
+{
+  bool in = (req->bmRequest & GS_USB_DIR_IN) != 0U;
+
+  /* A new request ends one the PC has given up. */
+  CAN_Buffers_CancelRead();
+
+  if (in && (req->bRequest == GS_USB_BA2_STATUS))
+  {
+    CAN_BuffersStatus status;
+
+    CAN_Buffers_GetStatus(&status);
+    (void)memcpy(gs_ctrl_buffer, &status, sizeof(status));
+    return (uint8_t)USBD_CtlSendData(
+        pdev, gs_ctrl_buffer,
+        (req->wLength < sizeof(status)) ? req->wLength : sizeof(status));
+  }
+  if (in && (req->bRequest == GS_USB_BA2_READ) &&
+      CAN_Buffers_RequestRead(req->wValue | ((uint32_t)req->wIndex << 16),
+                              req->wLength))
+  {
+    /* The PC waits until GS_USB_App_SendRecords() has the data. */
+    return (uint8_t)USBD_OK;
+  }
+  if (!in && (req->bRequest == GS_USB_BA2_ARM) &&
+      (req->wLength == sizeof(CAN_TriggerConfig)))
+  {
+    gs_handle.pending_request = req->bRequest;
+    gs_handle.pending_channel = 0U;
+    gs_handle.pending_length = req->wLength;
+    gs_handle.pending_valid = 1U;
+    return (uint8_t)USBD_CtlPrepareRx(pdev, gs_ctrl_buffer, req->wLength);
+  }
+  if (!in && (req->bRequest == GS_USB_BA2_FORCE) && (req->wLength == 0U))
+  {
+    CAN_Buffers_RequestForce();
+    return (uint8_t)USBD_CtlSendStatus(pdev);
+  }
+  if (!in && (req->bRequest == GS_USB_BA2_DISARM) && (req->wLength == 0U))
+  {
+    CAN_Buffers_RequestDisarm();
+    return (uint8_t)USBD_CtlSendStatus(pdev);
+  }
+
+  USBD_CtlError(pdev, req);
+  return (uint8_t)USBD_FAIL;
+}
+#endif
+
 static uint8_t USBD_GS_USB_Setup(USBD_HandleTypeDef *pdev,
                                  USBD_SetupReqTypedef *req)
 {
@@ -229,6 +283,12 @@ static uint8_t USBD_GS_USB_Setup(USBD_HandleTypeDef *pdev,
 
   if ((req->bmRequest & USB_REQ_TYPE_MASK) == USB_REQ_TYPE_VENDOR)
   {
+#if BA2_HYPERRAM_BUFFERS
+    if ((req->bmRequest & USB_REQ_RECIPIENT_MASK) == USB_REQ_RECIPIENT_DEVICE)
+    {
+      return GS_USB_Ba2Setup(pdev, req);
+    }
+#endif
     if (((req->bmRequest & USB_REQ_RECIPIENT_MASK) != USB_REQ_RECIPIENT_INTERFACE) ||
         (req->wIndex != 0U))
     {
@@ -315,6 +375,16 @@ static uint8_t USBD_GS_USB_EP0_RxReady(USBD_HandleTypeDef *pdev)
   request = gs_handle.pending_request;
   channel = gs_handle.pending_channel;
   gs_handle.pending_valid = 0U;
+
+#if BA2_HYPERRAM_BUFFERS
+  if (request == GS_USB_BA2_ARM)
+  {
+    CAN_TriggerConfig trigger;
+    (void)memcpy(&trigger, gs_ctrl_buffer, sizeof(trigger));
+    CAN_Buffers_RequestArm(&trigger);
+    return (uint8_t)USBD_OK;
+  }
+#endif
 
   if (request == GS_USB_BREQ_HOST_FORMAT)
   {

@@ -18,6 +18,8 @@ require  gs_usb ch0 \(J4\): start listen-only FD OK
 require  gs_usb ch1 \(J5\): start listen-only FD OK
 require  GSUSB j4fps=[1-9]\d* j5fps=[1-9]
 require  CAN rx=\d+
+require  HRBUF usb=\d+
+forbid   HRBUF .*(usbLost|trigLost|dmaErr)=[1-9]
 forbid   \bFAIL
 forbid   STUCK
 forbid   GSUSB .*drop=[1-9]

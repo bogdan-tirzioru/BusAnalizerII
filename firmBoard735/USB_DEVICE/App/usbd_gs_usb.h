@@ -35,6 +35,20 @@ enum
   GS_USB_BREQ_BT_CONST_EXT = 11U
 };
 
+/*
+ * BA2 requests for the HyperRAM buffers (can_buffers.h), used by
+ * tools/ba2_capture.py. Vendor requests to the device, not the interface, so
+ * they work while the Linux gs_usb driver owns the interface.
+ */
+enum
+{
+  GS_USB_BA2_STATUS = 0x60U,  /* IN,  CAN_BuffersStatus                       */
+  GS_USB_BA2_ARM = 0x61U,     /* OUT, CAN_TriggerConfig                       */
+  GS_USB_BA2_FORCE = 0x62U,   /* OUT, no data                                 */
+  GS_USB_BA2_READ = 0x63U,    /* IN,  records from wValue | wIndex << 16 on   */
+  GS_USB_BA2_DISARM = 0x64U   /* OUT, no data                                 */
+};
+
 enum
 {
   GS_CAN_MODE_RESET = 0U,

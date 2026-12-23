@@ -1,0 +1,9 @@
+# microSD logging through the HyperRAM buffer, with USB running beside it.
+# Needs a FAT32 card in the board, FIRMWARE_DEFINES=BA2_SD_LOG_WITH_USB=1 and
+# HIL_CANGEN_CMDS. Frames on USB are counted as in the socketcan profile.
+include  socketcan.rules
+order    SDLOG card ready
+order    SDLOG writing LOG\d+
+min_last 1000 HRBUF .*sdKiB=(\d+)
+forbid   HRBUF .*sdLost=[1-9]
+forbid   SDLOG (stopped|cannot|card found)

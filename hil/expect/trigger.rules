@@ -1,0 +1,9 @@
+# Trigger recording. run_hil.sh runs hil/trigger_check.py, which drives the
+# generator, reads three recordings and checks every frame in them.
+require  HYPERRAM DMA TEST: PASS
+require  TRIGGER done: bus error
+require  TRIGGER done: ID
+require  TRIGGER done: forced
+forbid   HRBUF .*(usbLost|trigLost|dmaErr)=[1-9]
+forbid   HYPERRAM .*FAIL
+forbid   (?i)hardfault|error_handler|assert_failed|Wrong parameters

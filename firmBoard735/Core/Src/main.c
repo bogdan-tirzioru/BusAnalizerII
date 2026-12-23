@@ -31,6 +31,9 @@
 #include "fatfs_test.h"
 #include "hyperram_test.h"
 #include "hyperram_capture.h"
+#include "hyperram_dma.h"
+#include "can_buffers.h"
+#include "sd_logger.h"
 #include "board_id.h"
 #include "rtc_test.h"
 #include "gs_usb_app.h"
@@ -110,6 +113,8 @@ int main(void)
   HAL_Init();
 
   /* USER CODE BEGIN Init */
+  /* Code runs from flash; the data cache stays off because of the DMAs. */
+  SCB_EnableICache();
   /* Start Q2 (LSE) here with HIGH drive: it only starts at LOW when touched
    * (board #1, 2026-12-17). LSEDRV is only taken while the LSE is off, so
    * once the LSE runs, the LOW written by the generated SystemClock_Config()
@@ -173,6 +178,8 @@ int main(void)
   HyperRAM_Test_ConfigRegisters();
   HyperRAM_Test_BurstStress();
   HyperRAM_Test_Size();
+  HyperRAM_DMA_Init();
+  HyperRAM_DMA_Test();
 #if BA2_HYPERRAM_FULL_TEST
   HyperRAM_Test_Full(BA2_HYPERRAM_FULL_TEST);
 #endif
@@ -188,6 +195,10 @@ int main(void)
 #endif
 #if BA2_CAN_HOST_CONTROLLED
   GS_USB_App_Init();
+#if BA2_HYPERRAM_BUFFERS
+  CAN_Buffers_Init();
+  SD_Logger_Init();
+#endif
 #elif BA2_ENABLE_CAN && BA2_ENABLE_HYPERRAM
   HyperRAM_Capture_Init();
 #endif
@@ -212,6 +223,10 @@ int main(void)
 
 #if BA2_CAN_HOST_CONTROLLED
       GS_USB_App_Task();
+#if BA2_HYPERRAM_BUFFERS
+      CAN_Buffers_Service();
+      SD_Logger_Task();
+#endif
 #elif BA2_ENABLE_CAN && BA2_ENABLE_HYPERRAM
       HyperRAM_Capture_Process();
 #endif
@@ -235,6 +250,9 @@ int main(void)
               (unsigned long)cpu.max_cycles);
 #if BA2_ENABLE_USB
           USB_Device_ReportState();
+#endif
+#if BA2_HYPERRAM_BUFFERS
+          CAN_Buffers_Log();
 #endif
           uint64_t total_capture_cycles =
               CAN_Sniffer_GetCaptureCycles();

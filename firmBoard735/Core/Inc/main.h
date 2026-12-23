@@ -152,7 +152,7 @@ void Error_Handler(void);
  *         (can0 = J4, can1 = J5), receive-only, listen-only. The host sets
  *         the bit rates ("ip link set canX type can ... listen-only on") and
  *         starts each channel; BA2_CAN_*_BITRATE above are then unused.
- *         HyperRAM capture is off in this mode: USB drains the SRAM queue.
+ *         The HyperRAM then holds the buffers of can_buffers.h.
  * CDC:    the CubeMX-generated CDC echo (2026-12-21 bring-up); CAN starts at
  *         boot with the bit rates above and is captured to HyperRAM.
  */
@@ -164,6 +164,20 @@ void Error_Handler(void);
 /* 1 when the USB host (gs_usb) owns CAN bit timing and start/stop. */
 #define BA2_CAN_HOST_CONTROLLED \
     (BA2_ENABLE_CAN && BA2_ENABLE_USB && (BA2_USB_CLASS == BA2_USB_CLASS_GS_USB))
+
+/* HyperRAM as USB buffer, trigger recording and SD card buffer, see
+ * can_buffers.h. Only in the gs_usb build. */
+#define BA2_HYPERRAM_BUFFERS \
+    (BA2_CAN_HOST_CONTROLLED && BA2_ENABLE_HYPERRAM)
+/* 1 = log to the SD card while a PC uses the channels too. */
+#ifndef BA2_SD_LOG_WITH_USB
+#define BA2_SD_LOG_WITH_USB      0
+#endif
+/* Test only: stop sending to USB for this long in every 10 s, as if the PC
+ * were busy. 0 = off. */
+#ifndef BA2_TEST_USB_STALL_MS
+#define BA2_TEST_USB_STALL_MS    0
+#endif
 
 /*
  * Protocol v0.1 self-test is kept in the project for regression testing,

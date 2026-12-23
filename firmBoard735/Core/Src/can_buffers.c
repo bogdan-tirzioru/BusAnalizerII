@@ -1,0 +1,867 @@
+#include "can_buffers.h"
+
+#include "main.h"
+
+#if BA2_HYPERRAM_BUFFERS
+
+#include "can_sniffer.h"
+#include "console.h"
+#include "gs_usb_app.h"
+#include "hyperram_dma.h"
+#include "sd_logger.h"
+
+#include <stddef.h>
+#include <string.h>
+
+#define RECORD_BYTES        ((uint32_t)sizeof(CAN_SnifferFrame))
+#define BATCH_RECORDS       64U
+#define BATCH_WAIT_MS       10U
+
+#define USB_BASE            CAN_BUFFERS_RESERVED_BYTES
+#define TRIGGER_BASE        (USB_BASE + (CAN_BUFFERS_USB_RECORDS * RECORD_BYTES))
+#define SD_BASE             (TRIGGER_BASE + (CAN_BUFFERS_TRIGGER_RECORDS * RECORD_BYTES))
+
+_Static_assert((SD_BASE + CAN_BUFFERS_SD_BYTES) <= BA2_HYPERRAM_SIZE_BYTES,
+               "HyperRAM split is larger than the chip");
+_Static_assert(((CAN_BUFFERS_SD_BYTES % sizeof(CAN_SnifferFrame)) == 0U) &&
+               ((CAN_BUFFERS_SD_BYTES % CAN_BUFFERS_SD_CHUNK_BYTES) == 0U),
+               "SD part must hold whole records and whole chunks");
+
+/* USB leaves the direct path when this many records wait in SRAM. */
+#define USB_SPILL_AT        2048U
+#define USB_MIN_BATCH       16U
+/* A reader this far behind loses records, so the others keep theirs. */
+#define READER_DROP_AT      (CAN_CAPTURE_CAPACITY - 512U)
+
+#define STAGE_RECORDS       32U
+#define STAGE_COUNT         2U
+
+#define DEFAULT_POST_MS     2000U
+#define MAX_POST_RECORDS    (CAN_BUFFERS_TRIGGER_RECORDS / 2U)
+
+#define DTCM_SCRATCH __attribute__((section(".dtcm_scratch"), aligned(32)))
+
+typedef enum
+{
+  OP_NONE = 0,
+  OP_USB_IN,
+  OP_USB_OUT,
+  OP_TRIGGER_IN,
+  OP_SD_IN,
+  OP_SD_OUT,
+  OP_READ,
+  OP_COUNT
+} OpType;
+
+static struct
+{
+  OpType type;
+  uint32_t size;      /* records, for OP_SD_OUT bytes */
+  uint32_t sequence;  /* first record of a copy from the SRAM queue */
+} op;
+static uint32_t next_op;
+
+static struct
+{
+  bool active;
+  bool spilling;
+  uint32_t write;     /* records since the last flush */
+  uint32_t read;
+  uint32_t max;
+  uint32_t spilled;
+  uint32_t lost;
+  uint32_t stage_fill;
+  uint32_t stage_read;
+  uint32_t stage_pos;
+  uint32_t stage_size[STAGE_COUNT];
+} usb;
+
+static struct
+{
+  CAN_TriggerState state;
+  CAN_TriggerConfig config;
+  uint32_t total;     /* records written since it was armed */
+  uint32_t sequence;  /* trigger record in the SRAM queue   */
+  uint32_t position;  /* the same, counted like total       */
+  bool position_known;
+  uint32_t tick;
+  uint32_t last_copy;
+  uint32_t lost;
+  uint8_t cause;
+  uint8_t channel;
+} trigger;
+
+static struct
+{
+  bool active;
+  uint32_t write;     /* bytes */
+  uint32_t read;
+  uint32_t used;
+  uint32_t max;
+  uint32_t lost;
+  uint32_t last_copy;
+  uint32_t chunk_size;
+  bool chunk_ready;
+  bool partial;
+} sd;
+
+static struct
+{
+  volatile bool arm;
+  volatile bool force;
+  volatile bool disarm;
+  volatile bool read;
+  CAN_TriggerConfig config;
+  uint32_t read_index;
+  uint32_t read_records;
+} request;
+
+static CAN_SnifferFrame stage[STAGE_COUNT][STAGE_RECORDS] DTCM_SCRATCH;
+static uint8_t read_buffer[CAN_BUFFERS_READ_RECORDS * sizeof(CAN_SnifferFrame)]
+    DTCM_SCRATCH;
+/* The SDMMC DMA reaches AXI SRAM only. */
+static uint8_t sd_chunk[CAN_BUFFERS_SD_CHUNK_BYTES] __attribute__((aligned(32)));
+
+static uint32_t Min(uint32_t a, uint32_t b)
+{
+  return (a < b) ? a : b;
+}
+
+/* ---- trigger ----------------------------------------------------------- */
+
+static void Trigger_Arm(const CAN_TriggerConfig *config)
+{
+  trigger.config = *config;
+  if (trigger.config.post_ms == 0U)
+  {
+    trigger.config.post_ms = 1U;
+  }
+  trigger.total = 0U;
+  trigger.position_known = false;
+  trigger.lost = 0U;
+  trigger.last_copy = HAL_GetTick();
+  trigger.state = CAN_TRIGGER_ARMED;
+  CAN_CaptureBuffer_SetReader(CAN_READER_TRIGGER, true);
+  Console_Printf("TRIGGER armed: bus error=%u id=%u (%lX mask %lX) "
+                 "channels=%lX after=%lu ms\r\n",
+                 ((config->sources & CAN_TRIGGER_ON_BUS_ERROR) != 0U) ? 1U : 0U,
+                 ((config->sources & CAN_TRIGGER_ON_ID) != 0U) ? 1U : 0U,
+                 (unsigned long)config->id,
+                 (unsigned long)config->id_mask,
+                 (unsigned long)config->channels,
+                 (unsigned long)trigger.config.post_ms);
+}
+
+static void Trigger_Fire(uint8_t cause, uint8_t channel_flag, uint32_t sequence)
+{
+  trigger.state = CAN_TRIGGER_TRIGGERED;
+  trigger.cause = cause;
+  trigger.channel = (channel_flag != 0U) ? 0U : 1U;
+  trigger.sequence = sequence;
+  trigger.position_known = false;
+  trigger.tick = HAL_GetTick();
+}
+
+static bool Trigger_ChannelSelected(uint8_t flags)
+{
+  uint32_t bit = ((flags & CAN_FRAME_FLAG_CHANNEL_2) != 0U) ? 1U : 2U;
+
+  return (trigger.config.channels & bit) != 0U;
+}
+
+void CAN_Buffers_OnFrame(const CAN_SnifferFrame *frame, uint32_t sequence)
+{
+  if ((trigger.state != CAN_TRIGGER_ARMED) ||
+      ((trigger.config.sources & CAN_TRIGGER_ON_ID) == 0U))
+  {
+    return;
+  }
+
+  if ((((frame->id ^ trigger.config.id) & trigger.config.id_mask) == 0U) &&
+      (((frame->flags & CAN_FRAME_FLAG_EXTENDED) != 0U) ==
+       (trigger.config.extended != 0U)) &&
+      Trigger_ChannelSelected(frame->flags))
+  {
+    Trigger_Fire(CAN_TRIGGER_ON_ID, frame->flags & CAN_FRAME_FLAG_CHANNEL_2,
+                 sequence);
+  }
+}
+
+void CAN_Buffers_OnBusError(uint8_t channel_flag, uint32_t sequence)
+{
+  if ((trigger.state == CAN_TRIGGER_ARMED) &&
+      ((trigger.config.sources & CAN_TRIGGER_ON_BUS_ERROR) != 0U) &&
+      Trigger_ChannelSelected(channel_flag))
+  {
+    Trigger_Fire(CAN_TRIGGER_ON_BUS_ERROR, channel_flag, sequence);
+  }
+}
+
+static uint32_t Trigger_Records(void)
+{
+  return Min(trigger.total, CAN_BUFFERS_TRIGGER_RECORDS);
+}
+
+static uint32_t Trigger_Index(void)
+{
+  uint32_t oldest = trigger.total - Trigger_Records();
+
+  return trigger.position_known ? (trigger.position - oldest) : 0U;
+}
+
+static void Trigger_CheckDone(uint32_t now)
+{
+  static const char *const causes[] = { "forced", "bus error", "ID" };
+
+  if ((trigger.state != CAN_TRIGGER_TRIGGERED) || !trigger.position_known ||
+      (((now - trigger.tick) < trigger.config.post_ms) &&
+       ((trigger.total - trigger.position) < MAX_POST_RECORDS)))
+  {
+    return;
+  }
+
+  trigger.state = CAN_TRIGGER_DONE;
+  CAN_CaptureBuffer_SetReader(CAN_READER_TRIGGER, false);
+  Console_Printf("TRIGGER done: %s on %s, records before=%lu after=%lu "
+                 "lost=%lu\r\n",
+                 causes[(trigger.cause <= 2U) ? trigger.cause : 0U],
+                 (trigger.cause == 0U) ? "request" :
+                     ((trigger.channel == 0U) ? "J4" : "J5"),
+                 (unsigned long)Trigger_Index(),
+                 (unsigned long)(trigger.total - trigger.position - 1U),
+                 (unsigned long)trigger.lost);
+}
+
+/* ---- requests of the PC ------------------------------------------------ */
+
+void CAN_Buffers_RequestArm(const CAN_TriggerConfig *config)
+{
+  request.config = *config;
+  __DMB();
+  request.arm = true;
+}
+
+void CAN_Buffers_RequestForce(void)
+{
+  request.force = true;
+}
+
+void CAN_Buffers_RequestDisarm(void)
+{
+  request.disarm = true;
+}
+
+bool CAN_Buffers_RequestRead(uint32_t index, uint32_t bytes)
+{
+  if ((trigger.state != CAN_TRIGGER_DONE) || request.arm ||
+      (index >= Trigger_Records()) || (bytes < RECORD_BYTES))
+  {
+    return false;
+  }
+
+  request.read_index = index;
+  request.read_records = Min(bytes / RECORD_BYTES, CAN_BUFFERS_READ_RECORDS);
+  __DMB();
+  request.read = true;
+  return true;
+}
+
+void CAN_Buffers_CancelRead(void)
+{
+  request.read = false;
+}
+
+static void Requests_Apply(void)
+{
+  if (request.arm)
+  {
+    CAN_TriggerConfig config = request.config;
+
+    __DMB();
+    request.arm = false;
+    /* A copy for the old recording would be counted in the new one. */
+    if ((op.type != OP_TRIGGER_IN) && (op.type != OP_READ))
+    {
+      Trigger_Arm(&config);
+    }
+    else
+    {
+      request.arm = true;
+    }
+  }
+
+  if (request.disarm && (op.type != OP_TRIGGER_IN) && (op.type != OP_READ))
+  {
+    request.disarm = false;
+    trigger.state = CAN_TRIGGER_OFF;
+    CAN_CaptureBuffer_SetReader(CAN_READER_TRIGGER, false);
+    Console_Printf("TRIGGER off\r\n");
+  }
+
+  if (request.force && !request.arm)
+  {
+    request.force = false;
+    if (trigger.state == CAN_TRIGGER_ARMED)
+    {
+      uint32_t sequence = CAN_CaptureBuffer_GetWriteSequence();
+
+      if (CAN_Sniffer_PushEvent(CAN_EVENT_FORCED, 0U, 0U, 0U, 0U))
+      {
+        Trigger_Fire(0U, 0U, sequence);
+      }
+    }
+  }
+}
+
+/* ---- copies ------------------------------------------------------------ */
+
+static uint32_t LoseRecords(CAN_CaptureReader reader)
+{
+  uint32_t count = 0U;
+  const CAN_SnifferFrame *run = CAN_CaptureBuffer_PeekRun(reader, &count);
+  uint32_t frames = 0U;
+
+  count = Min(count, BATCH_RECORDS);
+  for (uint32_t i = 0U; i < count; i++)
+  {
+    if ((run[i].flags & CAN_FRAME_FLAG_EVENT) == 0U)
+    {
+      frames++;
+    }
+  }
+  CAN_CaptureBuffer_Advance(reader, count);
+  return frames;
+}
+
+/* Only happens when copies fail or hang: keep receiving anyway. */
+static void DropForStuckReaders(void)
+{
+  static const CAN_CaptureReader readers[] =
+  {
+    CAN_READER_USB, CAN_READER_TRIGGER, CAN_READER_SD
+  };
+
+  for (uint32_t i = 0U; i < 3U; i++)
+  {
+    uint32_t lost;
+
+    if (CAN_CaptureBuffer_GetLag(readers[i]) < (READER_DROP_AT + 256U))
+    {
+      continue;
+    }
+    lost = LoseRecords(readers[i]);
+    if (readers[i] == CAN_READER_USB)
+    {
+      usb.lost += lost;
+    }
+    else if (readers[i] == CAN_READER_SD)
+    {
+      sd.lost += lost;
+    }
+    else
+    {
+      trigger.lost += lost;
+      if ((trigger.state == CAN_TRIGGER_TRIGGERED) && !trigger.position_known)
+      {
+        trigger.position = trigger.total;
+        trigger.position_known = true;
+      }
+    }
+  }
+}
+
+static bool StartFromQueue(OpType type, CAN_CaptureReader reader,
+                           uint32_t address, uint32_t limit)
+{
+  uint32_t count = 0U;
+  const CAN_SnifferFrame *run = CAN_CaptureBuffer_PeekRun(reader, &count);
+
+  count = Min(Min(count, limit), BATCH_RECORDS);
+  if ((run == NULL) || (count == 0U))
+  {
+    return false;
+  }
+  op.sequence = CAN_CaptureBuffer_GetReadSequence(reader);
+  op.size = count;
+  op.type = type;
+  if (!HyperRAM_DMA_Write(address, run, count * RECORD_BYTES))
+  {
+    op.type = OP_NONE;
+    return false;
+  }
+  return true;
+}
+
+static uint32_t Usb_Used(void)
+{
+  return usb.write - usb.read;
+}
+
+static bool Usb_StageEmpty(void)
+{
+  return (usb.stage_size[0] == 0U) && (usb.stage_size[1] == 0U);
+}
+
+static bool StartUsbIn(void)
+{
+  uint32_t lag = CAN_CaptureBuffer_GetLag(CAN_READER_USB);
+  uint32_t offset = usb.write % CAN_BUFFERS_USB_RECORDS;
+  uint32_t space = CAN_BUFFERS_USB_RECORDS - Usb_Used();
+
+  if (!usb.active)
+  {
+    return false;
+  }
+  if (!usb.spilling)
+  {
+    if (lag < USB_SPILL_AT)
+    {
+      return false;
+    }
+    usb.spilling = true;
+  }
+  else if ((Usb_Used() == 0U) && Usb_StageEmpty())
+  {
+    /* No older record is left in HyperRAM: back to the direct path. */
+    usb.spilling = false;
+    return false;
+  }
+
+  if (lag < USB_MIN_BATCH)
+  {
+    return false;
+  }
+  if (space == 0U)
+  {
+    if (lag >= READER_DROP_AT)
+    {
+      usb.lost += LoseRecords(CAN_READER_USB);
+    }
+    return false;
+  }
+  return StartFromQueue(OP_USB_IN, CAN_READER_USB,
+                        USB_BASE + (offset * RECORD_BYTES),
+                        Min(space, CAN_BUFFERS_USB_RECORDS - offset));
+}
+
+static bool StartUsbOut(void)
+{
+  uint32_t offset = usb.read % CAN_BUFFERS_USB_RECORDS;
+  uint32_t count = Min(Min(Usb_Used(), STAGE_RECORDS),
+                       CAN_BUFFERS_USB_RECORDS - offset);
+
+  if ((count == 0U) || (usb.stage_size[usb.stage_fill] != 0U))
+  {
+    return false;
+  }
+  op.size = count;
+  op.type = OP_USB_OUT;
+  if (!HyperRAM_DMA_Read(USB_BASE + (offset * RECORD_BYTES),
+                         stage[usb.stage_fill], count * RECORD_BYTES))
+  {
+    op.type = OP_NONE;
+    return false;
+  }
+  return true;
+}
+
+static bool StartTriggerIn(uint32_t now)
+{
+  uint32_t lag = CAN_CaptureBuffer_GetLag(CAN_READER_TRIGGER);
+  uint32_t offset = trigger.total % CAN_BUFFERS_TRIGGER_RECORDS;
+
+  if (((trigger.state != CAN_TRIGGER_ARMED) &&
+       (trigger.state != CAN_TRIGGER_TRIGGERED)) ||
+      (lag == 0U) ||
+      ((lag < BATCH_RECORDS) && ((now - trigger.last_copy) < BATCH_WAIT_MS)))
+  {
+    return false;
+  }
+  trigger.last_copy = now;
+  return StartFromQueue(OP_TRIGGER_IN, CAN_READER_TRIGGER,
+                        TRIGGER_BASE + (offset * RECORD_BYTES),
+                        CAN_BUFFERS_TRIGGER_RECORDS - offset);
+}
+
+static bool StartSdIn(uint32_t now)
+{
+  uint32_t lag = CAN_CaptureBuffer_GetLag(CAN_READER_SD);
+  uint32_t space = (CAN_BUFFERS_SD_BYTES - sd.used) / RECORD_BYTES;
+
+  if (!sd.active || (lag == 0U) ||
+      ((lag < BATCH_RECORDS) && ((now - sd.last_copy) < BATCH_WAIT_MS)))
+  {
+    return false;
+  }
+  if (space == 0U)
+  {
+    if (lag >= READER_DROP_AT)
+    {
+      sd.lost += LoseRecords(CAN_READER_SD);
+    }
+    return false;
+  }
+  sd.last_copy = now;
+  return StartFromQueue(OP_SD_IN, CAN_READER_SD, SD_BASE + sd.write,
+                        Min(space, (CAN_BUFFERS_SD_BYTES - sd.write) /
+                                       RECORD_BYTES));
+}
+
+static bool StartSdOut(void)
+{
+  uint32_t bytes = Min(Min(sd.used, CAN_BUFFERS_SD_CHUNK_BYTES),
+                       CAN_BUFFERS_SD_BYTES - sd.read);
+
+  if (!sd.active || sd.chunk_ready || (bytes == 0U) ||
+      ((sd.used < CAN_BUFFERS_SD_CHUNK_BYTES) && !sd.partial))
+  {
+    return false;
+  }
+  op.size = bytes;
+  op.type = OP_SD_OUT;
+  if (!HyperRAM_DMA_Read(SD_BASE + sd.read, sd_chunk, bytes))
+  {
+    op.type = OP_NONE;
+    return false;
+  }
+  return true;
+}
+
+static bool StartRead(void)
+{
+  uint32_t offset;
+
+  if (!request.read)
+  {
+    return false;
+  }
+  if (trigger.state != CAN_TRIGGER_DONE)
+  {
+    request.read = false;
+    return false;
+  }
+  offset = ((trigger.total - Trigger_Records()) + request.read_index) %
+           CAN_BUFFERS_TRIGGER_RECORDS;
+  op.size = Min(Min(request.read_records,
+                    Trigger_Records() - request.read_index),
+                CAN_BUFFERS_TRIGGER_RECORDS - offset);
+  op.type = OP_READ;
+  if (!HyperRAM_DMA_Read(TRIGGER_BASE + (offset * RECORD_BYTES),
+                         read_buffer, op.size * RECORD_BYTES))
+  {
+    op.type = OP_NONE;
+    return false;
+  }
+  return true;
+}
+
+static void Finish(void)
+{
+  OpType type = op.type;
+
+  op.type = OP_NONE;
+  if (!HyperRAM_DMA_LastOk())
+  {
+    /* Nothing was advanced yet, so the same copy is tried again. */
+    return;
+  }
+
+  switch (type)
+  {
+    case OP_USB_IN:
+      CAN_CaptureBuffer_Advance(CAN_READER_USB, op.size);
+      usb.write += op.size;
+      usb.spilled += op.size;
+      if (Usb_Used() > usb.max)
+      {
+        usb.max = Usb_Used();
+      }
+      break;
+
+    case OP_USB_OUT:
+      usb.read += op.size;
+      usb.stage_size[usb.stage_fill] = op.size;
+      usb.stage_fill ^= 1U;
+      break;
+
+    case OP_TRIGGER_IN:
+      CAN_CaptureBuffer_Advance(CAN_READER_TRIGGER, op.size);
+      if ((trigger.state == CAN_TRIGGER_TRIGGERED) && !trigger.position_known &&
+          ((trigger.sequence - op.sequence) < op.size))
+      {
+        trigger.position = trigger.total + (trigger.sequence - op.sequence);
+        trigger.position_known = true;
+      }
+      trigger.total += op.size;
+      break;
+
+    case OP_SD_IN:
+      CAN_CaptureBuffer_Advance(CAN_READER_SD, op.size);
+      sd.write = (sd.write + (op.size * RECORD_BYTES)) % CAN_BUFFERS_SD_BYTES;
+      sd.used += op.size * RECORD_BYTES;
+      if (sd.used > sd.max)
+      {
+        sd.max = sd.used;
+      }
+      break;
+
+    case OP_SD_OUT:
+      sd.read = (sd.read + op.size) % CAN_BUFFERS_SD_BYTES;
+      sd.used -= op.size;
+      sd.chunk_size = op.size;
+      sd.chunk_ready = true;
+      break;
+
+    case OP_READ:
+      if (request.read)
+      {
+        request.read = false;
+        GS_USB_App_SendRecords(read_buffer, op.size * RECORD_BYTES);
+      }
+      break;
+
+    default:
+      break;
+  }
+}
+
+/* Waits for a running copy (about 0.2 ms at most, 20 ms when it hangs). */
+static void FinishCopy(void)
+{
+  if (op.type != OP_NONE)
+  {
+    while (HyperRAM_DMA_Busy()) {}
+    Finish();
+  }
+}
+
+void CAN_Buffers_Service(void)
+{
+  uint32_t now;
+
+  if (op.type != OP_NONE)
+  {
+    if (HyperRAM_DMA_Busy())
+    {
+      return;
+    }
+    Finish();
+  }
+
+  now = HAL_GetTick();
+  Requests_Apply();
+  Trigger_CheckDone(now);
+  DropForStuckReaders();
+
+  /* One copy at a time, the parts take turns. */
+  for (uint32_t i = 0U; (i < OP_COUNT) && (op.type == OP_NONE); i++)
+  {
+    next_op = (next_op + 1U) % (uint32_t)OP_COUNT;
+    switch ((OpType)next_op)
+    {
+      case OP_USB_IN:     (void)StartUsbIn();         break;
+      case OP_USB_OUT:    (void)StartUsbOut();        break;
+      case OP_TRIGGER_IN: (void)StartTriggerIn(now);  break;
+      case OP_SD_IN:      (void)StartSdIn(now);       break;
+      case OP_SD_OUT:     (void)StartSdOut();         break;
+      case OP_READ:       (void)StartRead();          break;
+      default:            break;
+    }
+  }
+}
+
+void CAN_Buffers_PollAll(void)
+{
+  CAN_Sniffer_Process();
+  GS_USB_App_Task();
+  CAN_Buffers_Service();
+}
+
+/* ---- USB reader -------------------------------------------------------- */
+
+void CAN_Buffers_UsbFlush(void)
+{
+  FinishCopy();
+  usb.spilling = false;
+  usb.write = 0U;
+  usb.read = 0U;
+  usb.stage_fill = 0U;
+  usb.stage_read = 0U;
+  usb.stage_pos = 0U;
+  usb.stage_size[0] = 0U;
+  usb.stage_size[1] = 0U;
+  if (usb.active)
+  {
+    CAN_CaptureBuffer_SetReader(CAN_READER_USB, true);
+  }
+}
+
+void CAN_Buffers_UsbStart(void)
+{
+  usb.active = true;
+  CAN_Buffers_UsbFlush();
+}
+
+void CAN_Buffers_UsbStop(void)
+{
+  usb.active = false;
+  CAN_Buffers_UsbFlush();
+  CAN_CaptureBuffer_SetReader(CAN_READER_USB, false);
+}
+
+const CAN_SnifferFrame *CAN_Buffers_UsbPeek(void)
+{
+  const CAN_SnifferFrame *frame;
+
+  for (;;)
+  {
+    if (!usb.active)
+    {
+      return NULL;
+    }
+    if (usb.spilling)
+    {
+      frame = (usb.stage_size[usb.stage_read] != 0U)
+          ? &stage[usb.stage_read][usb.stage_pos] : NULL;
+    }
+    else
+    {
+      uint32_t count = 0U;
+
+      frame = CAN_CaptureBuffer_PeekRun(CAN_READER_USB, &count);
+    }
+
+    if ((frame == NULL) || ((frame->flags & CAN_FRAME_FLAG_EVENT) == 0U))
+    {
+      return frame;
+    }
+    CAN_Buffers_UsbRelease();
+  }
+}
+
+void CAN_Buffers_UsbRelease(void)
+{
+  if (!usb.spilling)
+  {
+    CAN_CaptureBuffer_Advance(CAN_READER_USB, 1U);
+    return;
+  }
+
+  usb.stage_pos++;
+  if (usb.stage_pos >= usb.stage_size[usb.stage_read])
+  {
+    usb.stage_size[usb.stage_read] = 0U;
+    usb.stage_pos = 0U;
+    usb.stage_read ^= 1U;
+  }
+}
+
+/* ---- SD card reader ---------------------------------------------------- */
+
+void CAN_Buffers_SdStart(void)
+{
+  FinishCopy();
+  sd.write = 0U;
+  sd.read = 0U;
+  sd.used = 0U;
+  sd.chunk_ready = false;
+  sd.partial = false;
+  sd.last_copy = HAL_GetTick();
+  sd.active = true;
+  CAN_CaptureBuffer_SetReader(CAN_READER_SD, true);
+}
+
+void CAN_Buffers_SdStop(void)
+{
+  FinishCopy();
+  sd.active = false;
+  sd.chunk_ready = false;
+  CAN_CaptureBuffer_SetReader(CAN_READER_SD, false);
+}
+
+const uint8_t *CAN_Buffers_SdTakeChunk(uint32_t *bytes, bool partial)
+{
+  sd.partial = partial;
+  if (!sd.chunk_ready)
+  {
+    return NULL;
+  }
+  *bytes = sd.chunk_size;
+  return sd_chunk;
+}
+
+void CAN_Buffers_SdReleaseChunk(void)
+{
+  sd.chunk_ready = false;
+}
+
+bool CAN_Buffers_SdEmpty(void)
+{
+  return (sd.used == 0U) && !sd.chunk_ready && (op.type != OP_SD_IN) &&
+         (op.type != OP_SD_OUT) &&
+         (CAN_CaptureBuffer_GetLag(CAN_READER_SD) == 0U);
+}
+
+/* ---- status ------------------------------------------------------------ */
+
+void CAN_Buffers_GetStatus(CAN_BuffersStatus *status)
+{
+  (void)memset(status, 0, sizeof(*status));
+  status->magic = 0x42324142U;
+  status->version = 1U;
+  status->trigger_state = request.arm ? (uint8_t)CAN_TRIGGER_ARMED
+                                      : (uint8_t)trigger.state;
+  status->trigger_cause = trigger.cause;
+  status->trigger_channel = trigger.channel;
+  status->trigger_records = Trigger_Records();
+  status->trigger_index = Trigger_Index();
+  status->trigger_lost = trigger.lost;
+  status->usb_used = Usb_Used();
+  status->usb_max = usb.max;
+  status->usb_spilled = usb.spilled;
+  status->usb_lost = usb.lost;
+  status->sd_state = (uint32_t)SD_Logger_GetState();
+  status->sd_used = sd.used;
+  status->sd_max = sd.max;
+  status->sd_written_kib = SD_Logger_GetWrittenKiB();
+  status->sd_lost = sd.lost;
+  status->dma_errors = HyperRAM_DMA_GetErrors();
+}
+
+void CAN_Buffers_Log(void)
+{
+  static const char *const states[] = { "off", "armed", "triggered", "done" };
+  CAN_BuffersStatus s;
+
+  CAN_Buffers_GetStatus(&s);
+  Console_Printf("HRBUF usb=%lu usbMax=%lu spilled=%lu usbLost=%lu "
+                 "trig=%s rec=%lu trigLost=%lu sd=%s sdUsed=%lu sdMax=%lu "
+                 "sdKiB=%lu sdLost=%lu sdWriteMax=%lums dmaErr=%lu\r\n",
+                 (unsigned long)s.usb_used, (unsigned long)s.usb_max,
+                 (unsigned long)s.usb_spilled, (unsigned long)s.usb_lost,
+                 states[s.trigger_state & 3U],
+                 (unsigned long)s.trigger_records,
+                 (unsigned long)s.trigger_lost,
+                 SD_Logger_StateName(),
+                 (unsigned long)s.sd_used, (unsigned long)s.sd_max,
+                 (unsigned long)s.sd_written_kib, (unsigned long)s.sd_lost,
+                 (unsigned long)SD_Logger_GetAndResetMaxWriteMs(),
+                 (unsigned long)s.dma_errors);
+}
+
+void CAN_Buffers_Init(void)
+{
+  static const CAN_TriggerConfig default_trigger =
+  {
+    CAN_TRIGGER_ON_BUS_ERROR, 0U, 0U, 0U, 3U, DEFAULT_POST_MS
+  };
+
+  CAN_CaptureBuffer_SetReader(CAN_READER_USB, false);
+  Console_Printf("HyperRAM use : USB %lu, trigger %lu, SD %lu records\r\n",
+                 (unsigned long)CAN_BUFFERS_USB_RECORDS,
+                 (unsigned long)CAN_BUFFERS_TRIGGER_RECORDS,
+                 (unsigned long)(CAN_BUFFERS_SD_BYTES / RECORD_BYTES));
+  Trigger_Arm(&default_trigger);
+}
+
+#endif /* BA2_HYPERRAM_BUFFERS */

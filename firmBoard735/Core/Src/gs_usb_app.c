@@ -5,16 +5,27 @@
 #include "gs_usb_app.h"
 
 #include "main.h"
+#include "can_buffers.h"
 #include "can_capture_buffer.h"
 #include "can_sniffer.h"
 #include "console.h"
 #include "gs_usb_stats.h"
 #include "usb_device.h"
 #include "usbd_gs_usb.h"
+#include "usbd_ioreq.h"
 
 #include <string.h>
 
 extern USBD_HandleTypeDef hUsbDeviceHS;
+
+/* Where the frames for the PC come from. */
+#if BA2_HYPERRAM_BUFFERS
+#define GS_APP_PEEK()    CAN_Buffers_UsbPeek()
+#define GS_APP_RELEASE() CAN_Buffers_UsbRelease()
+#else
+#define GS_APP_PEEK()    CAN_CaptureBuffer_Peek()
+#define GS_APP_RELEASE() CAN_CaptureBuffer_Release()
+#endif
 
 #if BA2_ENABLE_CAN_ISO
 #define GS_APP_CHANNELS 2U
@@ -201,6 +212,25 @@ static uint32_t GS_USB_EncodeCanId(const CAN_SnifferFrame *frame)
   return can_id;
 }
 
+bool GS_USB_App_IsConfigured(void)
+{
+  return hUsbDeviceHS.dev_state == USBD_STATE_CONFIGURED;
+}
+
+#if BA2_HYPERRAM_BUFFERS
+void GS_USB_App_SendRecords(uint8_t *data, uint32_t bytes)
+{
+  uint32_t primask = __get_PRIMASK();
+
+  __disable_irq();
+  (void)USBD_CtlSendData(&hUsbDeviceHS, data, bytes);
+  if (primask == 0U)
+  {
+    __enable_irq();
+  }
+}
+#endif
+
 void GS_USB_App_Init(void)
 {
   (void)memset(tx_frames, 0, sizeof(tx_frames));
@@ -255,6 +285,15 @@ void GS_USB_App_Task(void)
   const CAN_SnifferFrame *frame;
   uint32_t now = HAL_GetTick();
 
+#if BA2_HYPERRAM_BUFFERS
+  if ((was_configured == 0U) && GS_USB_App_IsConfigured())
+  {
+    /* Before its first request is applied: BA2 may be logging on its own. */
+    CAN_Sniffer_StopAll();
+    CAN_Buffers_UsbStart();
+  }
+#endif
+
   GS_App_ProcessControl();
 
   if (hUsbDeviceHS.dev_state != USBD_STATE_CONFIGURED)
@@ -263,6 +302,9 @@ void GS_USB_App_Task(void)
     {
       was_configured = 0U;
       CAN_Sniffer_StopAll();
+#if BA2_HYPERRAM_BUFFERS
+      CAN_Buffers_UsbStop();
+#endif
       Console_Printf("gs_usb disconnected\r\n");
     }
     return;
@@ -276,8 +318,19 @@ void GS_USB_App_Task(void)
                    (unsigned)GS_APP_CHANNELS);
   }
 
+#if BA2_TEST_USB_STALL_MS
+  if ((now % 10000U) < (BA2_TEST_USB_STALL_MS))
+  {
+    if ((uint32_t)(now - last_log_ms) >= 1000U)
+    {
+      GS_App_Log(now);
+    }
+    return;
+  }
+#endif
+
   while ((USBD_GS_USB_TxSlotsAvailable(&hUsbDeviceHS) != 0U) &&
-         ((frame = CAN_CaptureBuffer_Peek()) != NULL))
+         ((frame = GS_APP_PEEK()) != NULL))
   {
     GS_USB_HostFrame *tx_frame = &tx_frames[tx_fill_index];
     uint32_t usb_length = GS_USB_CLASSIC_HOST_FRAME_SIZE;
@@ -321,7 +374,7 @@ void GS_USB_App_Task(void)
     {
       break;
     }
-    CAN_CaptureBuffer_Release();
+    GS_APP_RELEASE();
     tx_fill_index ^= 1U;
   }
 

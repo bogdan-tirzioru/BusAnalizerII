@@ -21,18 +21,23 @@
 extern FDCAN_HandleTypeDef hfdcan3;
 
 /*
- * Bit timing for an 80 MHz FDCAN kernel clock (PLL2Q), identical to the BA1
- * generator_CAN firmware so both ends sample at the same point.
- *   Nominal: 16 tq (1 + 13 + 2), SJW 2, SP 87.5 %
- *            prescaler 5 -> 1 Mbit/s, 10 -> 500 kbit/s
+ * Bit timing for an 80 MHz FDCAN kernel clock (PLL2Q), with the sample points
+ * of the BA1 generator_CAN firmware.
+ *   Nominal: prescaler 1, SP 87.5 %, SJW = SEG2
+ *            1 Mbit/s = 80 tq (1 + 69 + 10), 500 kbit/s = 160 tq (1 + 139 + 20)
+ *            These are the settings the rig uses through SocketCAN. With
+ *            prescaler 5 and SJW 2, 0.12 % of the frames were lost at 1M/5M
+ *            on 2026-12-23 (HW-016).
  *   Data   : 5 Mbit/s  = prescaler 1, 16 tq (1 + SEG1 + SEG2), SP from
  *            BA2_CAN_DATA_5M_SEG1 (generator: 1 + 12 + 3, SP 81.25 %)
  *            2 Mbit/s  = prescaler 2, 20 tq (1 + 15 + 4), SJW 4, SP 80 %
  */
 #if (BA2_CAN_NOMINAL_BITRATE == 1000000U)
-#define CAN_NOMINAL_PRESCALER 5U
+#define CAN_NOMINAL_SEG1 69U
+#define CAN_NOMINAL_SEG2 10U
 #elif (BA2_CAN_NOMINAL_BITRATE == 500000U)
-#define CAN_NOMINAL_PRESCALER 10U
+#define CAN_NOMINAL_SEG1 139U
+#define CAN_NOMINAL_SEG2 20U
 #else
 #error "BA2_CAN_NOMINAL_BITRATE must be 500000U or 1000000U"
 #endif
@@ -77,6 +82,10 @@ typedef struct
   uint32_t max_fifo_fill;
   uint32_t stress_expected_counter;
   uint8_t stress_have_counter;
+#if BA2_HYPERRAM_BUFFERS
+  uint32_t protocol_errors;
+  uint32_t last_error_us;
+#endif
 } CAN_SnifferChannel;
 
 static CAN_SnifferChannel channels[CAN_SNIFFER_CHANNEL_COUNT];
@@ -85,6 +94,11 @@ static uint32_t stress_consumed;
 static uint32_t stress_sequence_errors;
 static uint64_t capture_cycles;
 static uint32_t capture_measured_frames;
+static uint64_t time_offset_us;
+#if BA2_HYPERRAM_BUFFERS
+static uint64_t last_time_marker_us;
+static bool have_time_marker;
+#endif
 
 static CAN_SnifferChannel *CAN_Sniffer_GetChannel(uint8_t channel)
 {
@@ -208,6 +222,45 @@ static void CAN_Sniffer_CycleCounter_Init(void)
   DWT->CTRL |= DWT_CTRL_CYCCNTENA_Msk;
 }
 
+/* The FDCANs can take their time stamps from TIM3 only. Their own counter
+ * runs with the bit rate and is not usable for CAN FD frames. */
+static void CAN_Sniffer_Time_Init(void)
+{
+  /* APB1 is divided by 2 or more, so the timer runs at twice PCLK1. */
+  uint32_t timer_hz = 2U * HAL_RCC_GetPCLK1Freq();
+
+  __HAL_RCC_TIM3_CLK_ENABLE();
+  TIM3->CR1 = 0U;
+  TIM3->PSC = (timer_hz / 1000000U) - 1U;
+  TIM3->ARR = 0xFFFFU;
+  TIM3->EGR = TIM_EGR_UG;
+  TIM3->CR1 = TIM_CR1_CEN;
+  time_offset_us = 0U;
+}
+
+/* HAL_GetTick() says which turn of the 16-bit timer it is. Both run from the
+ * same clock, so they do not drift apart. */
+uint64_t CAN_Sniffer_GetTimeUs(void)
+{
+  uint64_t estimate;
+  uint16_t counter;
+
+  if (time_offset_us == 0U)
+  {
+    /* First call: line the millisecond tick up with the timer. */
+    uint32_t tick = HAL_GetTick();
+
+    while (HAL_GetTick() == tick) {}
+    time_offset_us = 65536U +
+        (uint16_t)((uint16_t)TIM3->CNT -
+                   (uint16_t)(HAL_GetTick() * 1000U));
+  }
+
+  estimate = ((uint64_t)HAL_GetTick() * 1000U) + time_offset_us;
+  counter = (uint16_t)TIM3->CNT;
+  return estimate + (int64_t)(int16_t)(counter - (uint16_t)estimate);
+}
+
 /* Re-initialise a generated FDCAN handle as a CAN FD+BRS listen-only
  * receiver with the generator's bit timing and a 64 x 64-byte RX FIFO0. */
 static bool CAN_Sniffer_ConfigureChannel(CAN_SnifferChannel *ctx,
@@ -225,10 +278,10 @@ static bool CAN_Sniffer_ConfigureChannel(CAN_SnifferChannel *ctx,
   hfdcan->Init.AutoRetransmission = DISABLE;
   hfdcan->Init.TransmitPause = DISABLE;
   hfdcan->Init.ProtocolException = DISABLE;
-  hfdcan->Init.NominalPrescaler = CAN_NOMINAL_PRESCALER;
-  hfdcan->Init.NominalSyncJumpWidth = 2U;
-  hfdcan->Init.NominalTimeSeg1 = 13U;
-  hfdcan->Init.NominalTimeSeg2 = 2U;
+  hfdcan->Init.NominalPrescaler = 1U;
+  hfdcan->Init.NominalSyncJumpWidth = CAN_NOMINAL_SEG2;
+  hfdcan->Init.NominalTimeSeg1 = CAN_NOMINAL_SEG1;
+  hfdcan->Init.NominalTimeSeg2 = CAN_NOMINAL_SEG2;
   hfdcan->Init.DataPrescaler = CAN_DATA_PRESCALER;
   hfdcan->Init.DataSyncJumpWidth = CAN_DATA_SJW;
   hfdcan->Init.DataTimeSeg1 = CAN_DATA_SEG1;
@@ -270,7 +323,7 @@ static bool CAN_Sniffer_StartChannel(CAN_SnifferChannel *ctx)
       (HAL_FDCAN_ConfigTimestampCounter(
           ctx->hfdcan, FDCAN_TIMESTAMP_PRESC_1) == HAL_OK) &&
       (HAL_FDCAN_EnableTimestampCounter(
-          ctx->hfdcan, FDCAN_TIMESTAMP_INTERNAL) == HAL_OK) &&
+          ctx->hfdcan, FDCAN_TIMESTAMP_EXTERNAL) == HAL_OK) &&
       (HAL_FDCAN_Start(ctx->hfdcan) == HAL_OK);
   return ctx->started;
 }
@@ -295,6 +348,8 @@ void CAN_Sniffer_Init(void)
   capture_cycles = 0U;
   capture_measured_frames = 0U;
   CAN_Sniffer_CycleCounter_Init();
+  CAN_Sniffer_Time_Init();
+  (void)CAN_Sniffer_GetTimeUs();
 
   Console_Printf("RAM buffer   : %lu frames / %lu bytes / shared CAN FD records\r\n",
                  (unsigned long)CAN_CAPTURE_CAPACITY,
@@ -341,6 +396,96 @@ void CAN_Sniffer_Init(void)
 #endif
 }
 
+#if BA2_HYPERRAM_BUFFERS
+/* The frames only have 16-bit time stamps (65 ms). A marker with the full
+ * time comes with the traffic at least every this many microseconds. */
+#define TIME_MARKER_US   20000U
+/* A disturbed bus gives thousands of errors: record one per millisecond. */
+#define ERROR_EVENT_US   1000U
+
+void CAN_Sniffer_FillEvent(CAN_EventRecord *event, uint32_t type,
+                           uint8_t channel_flag)
+{
+  uint64_t now = CAN_Sniffer_GetTimeUs();
+
+  (void)memset(event, 0, sizeof(*event));
+  event->type = type;
+  event->timestamp = (uint16_t)now;
+  event->version = 1U;
+  event->flags = CAN_FRAME_FLAG_EVENT | channel_flag;
+  event->time_us = now;
+  event->dropped = CAN_CaptureBuffer_GetDropped();
+  event->fifo_lost[0] = channels[0].fifo_lost_events;
+  event->fifo_lost[1] = channels[1].fifo_lost_events;
+}
+
+bool CAN_Sniffer_PushEvent(uint32_t type, uint8_t channel_flag,
+                           uint32_t psr, uint32_t ecr, uint32_t count)
+{
+  CAN_EventRecord event;
+  CAN_SnifferFrame *slot = CAN_CaptureBuffer_BeginPush();
+
+  if (slot == NULL)
+  {
+    return false;
+  }
+  CAN_Sniffer_FillEvent(&event, type, channel_flag);
+  event.psr = psr;
+  event.ecr = ecr;
+  event.count = count;
+  (void)memcpy(slot, &event, sizeof(event));
+  CAN_CaptureBuffer_CommitPush();
+  last_time_marker_us = event.time_us;
+  have_time_marker = true;
+  return true;
+}
+
+static void CAN_Sniffer_PushTimeMarker(void)
+{
+  if (!have_time_marker ||
+      ((CAN_Sniffer_GetTimeUs() - last_time_marker_us) >= TIME_MARKER_US))
+  {
+    (void)CAN_Sniffer_PushEvent(CAN_EVENT_TIME, 0U, 0U, 0U, 0U);
+  }
+}
+
+static void CAN_Sniffer_CheckBusErrors(CAN_SnifferChannel *ctx)
+{
+  FDCAN_GlobalTypeDef *can = ctx->hfdcan->Instance;
+  uint32_t now;
+  uint32_t sequence;
+
+  if ((can->IR & (FDCAN_IR_PEA | FDCAN_IR_PED)) == 0U)
+  {
+    return;
+  }
+  can->IR = FDCAN_IR_PEA | FDCAN_IR_PED;
+  ctx->protocol_errors++;
+
+  now = (uint32_t)CAN_Sniffer_GetTimeUs();
+  if ((ctx->protocol_errors > 1U) &&
+      ((now - ctx->last_error_us) < ERROR_EVENT_US))
+  {
+    return;
+  }
+  ctx->last_error_us = now;
+  sequence = CAN_CaptureBuffer_GetWriteSequence();
+  /* CEL is left out: reading ECR clears it, so add it to the total here. */
+  {
+    uint32_t psr = can->PSR;
+    uint32_t ecr = can->ECR;
+
+    ctx->bus_error_count += (ecr & FDCAN_ECR_CEL) >> FDCAN_ECR_CEL_Pos;
+    if (CAN_Sniffer_PushEvent(CAN_EVENT_BUS_ERROR, ctx->frame_channel_flag,
+                              psr, ecr & ~FDCAN_ECR_CEL,
+                              ctx->protocol_errors))
+    {
+      CAN_Buffers_OnBusError(ctx->frame_channel_flag, sequence);
+    }
+  }
+}
+#endif /* BA2_HYPERRAM_BUFFERS */
+
 static void CAN_Sniffer_ProcessChannel(CAN_SnifferChannel *ctx)
 {
   CAN_SnifferFrame discarded_frame;
@@ -373,8 +518,15 @@ static void CAN_Sniffer_ProcessChannel(CAN_SnifferChannel *ctx)
 
   if (fill == 0U)
   {
+#if BA2_HYPERRAM_BUFFERS
+    CAN_Sniffer_CheckBusErrors(ctx);
+#endif
     return;
   }
+
+#if BA2_HYPERRAM_BUFFERS
+  CAN_Sniffer_PushTimeMarker();
+#endif
 
   /* Drain only the entry snapshot so a saturated bus cannot starve its peer. */
   frames_to_drain = fill;
@@ -404,6 +556,9 @@ static void CAN_Sniffer_ProcessChannel(CAN_SnifferChannel *ctx)
     }
     else
     {
+#if BA2_HYPERRAM_BUFFERS
+      CAN_Buffers_OnFrame(frame, CAN_CaptureBuffer_GetWriteSequence());
+#endif
       CAN_CaptureBuffer_CommitPush();
     }
 
@@ -416,6 +571,10 @@ static void CAN_Sniffer_ProcessChannel(CAN_SnifferChannel *ctx)
     capture_cycles += (uint32_t)(cycle_end - cycle_start);
     capture_measured_frames += ctx->rx_count - frames_before;
   }
+
+#if BA2_HYPERRAM_BUFFERS
+  CAN_Sniffer_CheckBusErrors(ctx);
+#endif
 }
 
 void CAN_Sniffer_Process(void)
@@ -704,11 +863,34 @@ void CAN_Sniffer_StopChannel(uint8_t channel)
   {
     (void)CAN_Sniffer_StopHardware(ctx);
   }
+#if BA2_HYPERRAM_BUFFERS
+  if (!channels[0].started && !channels[1].started)
+  {
+    /* The PC reads nothing now; old frames must not wait for its next start. */
+    CAN_Buffers_UsbFlush();
+  }
+#endif
 }
 
 void CAN_Sniffer_StopAll(void)
 {
   CAN_Sniffer_StopChannel(CAN_SNIFFER_CHANNEL_1);
   CAN_Sniffer_StopChannel(CAN_SNIFFER_CHANNEL_2);
+#if !BA2_HYPERRAM_BUFFERS
   CAN_CaptureBuffer_Clear();
+#endif
+}
+
+bool CAN_Sniffer_StartDefault(void)
+{
+  CAN_Sniffer_StopAll();
+  if ((channels[0].enabled &&
+       !CAN_Sniffer_ConfigureChannel(&channels[0], CAN1_MSG_RAM_OFFSET)) ||
+      (channels[1].enabled &&
+       !CAN_Sniffer_ConfigureChannel(&channels[1], CAN2_MSG_RAM_OFFSET)))
+  {
+    return false;
+  }
+  return CAN_Sniffer_StartChannel(&channels[0]) &&
+         CAN_Sniffer_StartChannel(&channels[1]);
 }

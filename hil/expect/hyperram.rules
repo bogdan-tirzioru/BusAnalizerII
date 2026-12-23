@@ -5,6 +5,7 @@ order    HYPERRAM MEMORY TEST: PASS
 order    --- HYPERRAM CONFIG REGISTER TEST ---
 order    HYPERRAM BURST STRESS: PASS
 order    HYPERRAM SIZE TEST: PASS
+order    HYPERRAM DMA TEST: PASS
 max_last 0 Byte errors\s*:\s*(\d+)
 # End after the first main-loop status line (about 1 s after the tests).
 stop     CAN rx=\d+
