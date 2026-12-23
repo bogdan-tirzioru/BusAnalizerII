@@ -55,13 +55,12 @@ from socketcan_check import (CAN_EFF_FLAG, CAN_ERR_FLAG, CAN_RAW_FD_FRAMES,  # n
 CHANNEL = {0: "J4", 1: "J5"}
 CHANNELS = {"both": (0, 1), "j4": (0,), "j5": (1,)}
 
-# Rig with Rev B #1 (2026-12-22, cause still open): the first frames after a
-# quiet bus fail, seen after 12 ms and more, none at 10 ms (100 frames/s) or
-# below, only with 4 and 5 Mbit/s data rate. J4 loses most, J5 single ones. After
-# 30 ms and more the generator sees bus errors too and repeats the frame. Set to
-# None once this is repaired.
-KNOWN_FAULT = {"quiet_ms": 10.0,
-               "text": "frames fail after a quiet bus"}
+# An open hardware fault that loses frames after a quiet bus. None = there is
+# none, so every loss fails. While one is on record, for example
+#   {"quiet_ms": 10.0, "text": "frames fail after a quiet bus"}
+# scenarios with only such losses end as KNOWN. It was in use for Rev B #1 until
+# C43 was removed on 2026-12-23 (HW-017 in docs/HW_ISSUES.md).
+KNOWN_FAULT = None
 # A single error at the start of a run (8 on the transmit error counter) is only
 # mentioned; from here on the bus counts as faulty.
 TEC_FAULT = 32

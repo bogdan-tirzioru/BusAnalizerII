@@ -149,12 +149,11 @@ Each scenario ends as:
 
 - `PASS`: every frame arrived, correct and in order.
 - `FAIL`: anything else. The build turns red.
-- `KNOWN`: the only thing wrong is the open fault after a quiet bus. After 10 ms
-  or more without traffic J4 loses frames and J5 a few. From 30 ms on the
-  generator sees bus errors too and repeats frames. Only 4 and 5 Mbit/s data
-  rates are affected. That is printed like a failure and the
-  build turns yellow (unstable), not green. Set `KNOWN_FAULT` in `can_suite.py`
-  to `None` once the fault is repaired; `--strict` does the same for one run.
+- `KNOWN`: the only thing wrong is a hardware fault that is on record. The build
+  turns yellow (unstable), not green. No fault is on record now, so this doesn't
+  occur. `KNOWN_FAULT` in `can_suite.py` turns it on for frames lost after a
+  quiet bus. It was used until C43 was removed from Rev B #1 (HW-017): a board
+  with C43 fitted fails `quiet_bus`.
   A channel that receives nothing at all is always a `FAIL`.
 
 A scenario also fails when the generator goes bus-off or counts many bus errors

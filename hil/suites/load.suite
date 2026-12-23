@@ -1,6 +1,5 @@
 # From light to heavy traffic, and traffic that starts and stops. All pauses are
-# shorter than 10 ms, so the known J4 loss after a quiet bus does not show here;
-# 'quiet_bus' covers the longer ones.
+# shorter than 10 ms; 'quiet_bus' covers the longer ones.
 
 [FD 1M/5M, load 5%]
 can fd 1m 5m

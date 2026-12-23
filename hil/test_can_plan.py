@@ -7,6 +7,7 @@ With the C test program of generator_CAN (BusAnalizer repository,
 generator_CAN/tests/test_traffic.c) it also checks that the firmware and
 can_plan.py build the same frames.
 """
+import functools
 import glob
 import os
 import pty
@@ -132,6 +133,9 @@ def test_errors_on_purpose():
 
 def test_known_fault():
     """Only losses after a quiet bus count as the known fault."""
+    judge = functools.partial(can_suite.judge, known={
+        "quiet_ms": 10.0, "text": "frames fail after a quiet bus"})
+
     def verdict(commands, lost, step, channel=0, other=True, damage=None):
         plan = make_plan(commands)
         n = plan.count
@@ -144,7 +148,7 @@ def test_known_fault():
         results = {channel: can_suite.Result(plan, bad)}
         if other:
             results[1 - channel] = can_suite.Result(plan, good)
-        return can_suite.judge("", results, {0: 0, 1: 0})
+        return judge("", results, {0: 0, 1: 0})
 
     quiet = ["can fd 1m 5m", "gap 20ms", "count 100"]
     busy = ["can fd 1m 5m", "rate 1000", "count 100"]
@@ -166,9 +170,15 @@ def test_known_fault():
 
     plan = make_plan(quiet)
     results = {0: can_suite.Result(plan, []), 1: can_suite.Result(plan, [])}
-    assert can_suite.judge("", results, {0: 5, 1: 0}) == "FAIL"
-    assert can_suite.judge("", {0: results[0]}, {0: 5}) == "FAIL"  # Linux dropped
-    assert can_suite.judge("GENDONE", {0: results[0]}, {0: 0}) == "FAIL"
+    assert judge("", results, {0: 5, 1: 0}) == "FAIL"
+    assert judge("", {0: results[0]}, {0: 5}) == "FAIL"  # Linux dropped
+    assert judge("GENDONE", {0: results[0]}, {0: 0}) == "FAIL"
+
+    # No fault on record, as it is now.
+    lost = {c: can_suite.Result(plan, [(i * 0.02, raw(plan.frame(i)))
+                                       for i in range(plan.count) if i != 7]) for c in (0, 1)}
+    assert judge("", lost, {0: 0, 1: 0}) == "KNOWN"
+    assert can_suite.judge("", lost, {0: 0, 1: 0}) == "FAIL"
 
     # Random pauses: frame 7 was lost on both channels, frame 20 on one.
     for step, want in ((0.02, "KNOWN"), (0.002, "FAIL")):
@@ -176,7 +186,7 @@ def test_known_fault():
         frames = [(i * step, raw(plan.frame(i))) for i in range(50)]
         results = {c: can_suite.Result(plan, [f for i, f in enumerate(frames) if i not in lost])
                    for c, lost in ((0, {7, 20}), (1, {7, 19}))}
-        assert can_suite.judge("", results, {0: 0, 1: 0}) == want
+        assert judge("", results, {0: 0, 1: 0}) == want
 
     # Bus errors seen by the generator, although every frame arrived.
     def bus_verdict(commands, *lines, lost=()):
@@ -187,7 +197,7 @@ def test_known_fault():
         bus = can_suite.BusErrors()
         for text in lines:
             bus.add(text)
-        return can_suite.judge("", results, {0: 0, 1: 0}, bus=bus)
+        return judge("", results, {0: 0, 1: 0}, bus=bus)
 
     start = "TXQ=9 RX=9 ADDERR=0 free=0 rxFill=0 | C1 TEC=8 REC=0 EP=0 BO=0 LEC=7 | C2 TEC=99"
     much = start.replace("TEC=8", "TEC=141")
