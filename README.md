@@ -245,6 +245,7 @@ error-generation requirement accordingly.
 - [`layout/`](layout/): PCB design files.
 - [`schematic.PDF`](schematic.PDF): checked-in schematic.
 - [`docs/`](docs/): host protocol and future hardware checklist.
+- [`docs/SAVVYCAN.md`](docs/SAVVYCAN.md): how to view BA2 traffic in SavvyCAN.
 - [`AN/`](AN/): reference material.
 - [`samplescode/`](samplescode/): USB3300 reference/sample code, not the active application.
 - [`scripts/`](scripts/): remote debug helper and related files.
