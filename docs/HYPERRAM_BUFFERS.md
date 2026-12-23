@@ -51,6 +51,10 @@ since BA2 was switched on, to 1 us, taken by the CAN controller. All options:
 
 ## microSD logging without a PC
 
+**Not tested on hardware yet:** the card slot is not populated on Rev B board
+#1 (2026-12-23). Only the buffer in front of the card was tested, on a PC with
+a simulated card. Without a card BA2 works as usual.
+
 With a FAT32 card in the board and no PC for 5 s (a USB charger is enough),
 BA2 opens both CAN channels by itself at 1M/5M (`BA2_CAN_NOMINAL_BITRATE`,
 `BA2_CAN_DATA_BITRATE`) and writes `LOG00001.BA2`, `LOG00002.BA2` and so on.
