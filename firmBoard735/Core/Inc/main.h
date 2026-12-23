@@ -200,6 +200,11 @@ void Error_Handler(void);
 #ifndef BA2_SD_LOG_WITH_USB
 #define BA2_SD_LOG_WITH_USB      0
 #endif
+/* Test only: read the HyperRAM all the time, to see whether that disturbs CAN
+ * reception. */
+#ifndef BA2_TEST_HYPERRAM_READS
+#define BA2_TEST_HYPERRAM_READS  0
+#endif
 /* Test only: stop sending to USB for this long in every 10 s, as if the PC
  * were busy. 0 = off. */
 #ifndef BA2_TEST_USB_STALL_MS

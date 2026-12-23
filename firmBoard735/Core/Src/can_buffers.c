@@ -50,7 +50,8 @@ typedef enum
   OP_SD_IN,
   OP_SD_OUT,
   OP_READ,
-  OP_COUNT
+  OP_COUNT,
+  OP_TEST
 } OpType;
 
 static struct
@@ -141,10 +142,10 @@ static void Trigger_Arm(const CAN_TriggerConfig *config)
     trigger.total = 0U;
     trigger.lost = 0U;
     trigger.last_copy = HAL_GetTick();
+    CAN_CaptureBuffer_SetReader(CAN_READER_TRIGGER, true);
   }
   trigger.position_known = false;
   trigger.state = CAN_TRIGGER_ARMED;
-  CAN_CaptureBuffer_SetReader(CAN_READER_TRIGGER, true);
   Console_Printf("TRIGGER armed: bus error=%u id=%u (%lX mask %lX) "
                  "channels=%lX after=%lu ms\r\n",
                  ((config->sources & CAN_TRIGGER_ON_BUS_ERROR) != 0U) ? 1U : 0U,
@@ -676,6 +677,23 @@ void CAN_Buffers_Service(void)
       default:            break;
     }
   }
+
+#if BA2_TEST_HYPERRAM_READS
+  if ((op.type == OP_NONE) && (trigger.state != CAN_TRIGGER_DONE))
+  {
+    static uint32_t position;
+
+    position = (position + CAN_BUFFERS_READ_RECORDS) %
+               (CAN_BUFFERS_TRIGGER_RECORDS - CAN_BUFFERS_READ_RECORDS);
+    op.size = CAN_BUFFERS_READ_RECORDS;
+    op.type = OP_TEST;
+    if (!HyperRAM_DMA_Read(TRIGGER_BASE + (position * RECORD_BYTES),
+                           read_buffer, sizeof(read_buffer)))
+    {
+      op.type = OP_NONE;
+    }
+  }
+#endif
 }
 
 void CAN_Buffers_PollAll(void)
