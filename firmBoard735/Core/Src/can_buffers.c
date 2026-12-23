@@ -853,7 +853,8 @@ void CAN_Buffers_Init(void)
 {
   static const CAN_TriggerConfig default_trigger =
   {
-    CAN_TRIGGER_ON_BUS_ERROR, 0U, 0U, 0U, 3U, DEFAULT_POST_MS
+    (BA2_TRIGGER_AT_BOOT == 1) ? CAN_TRIGGER_ON_BUS_ERROR : 0U,
+    0U, 0U, 0U, 3U, DEFAULT_POST_MS
   };
 
   CAN_CaptureBuffer_SetReader(CAN_READER_USB, false);
@@ -861,7 +862,10 @@ void CAN_Buffers_Init(void)
                  (unsigned long)CAN_BUFFERS_USB_RECORDS,
                  (unsigned long)CAN_BUFFERS_TRIGGER_RECORDS,
                  (unsigned long)(CAN_BUFFERS_SD_BYTES / RECORD_BYTES));
-  Trigger_Arm(&default_trigger);
+  if (BA2_TRIGGER_AT_BOOT != 0)
+  {
+    Trigger_Arm(&default_trigger);
+  }
 }
 
 #endif /* BA2_HYPERRAM_BUFFERS */

@@ -167,8 +167,24 @@ void Error_Handler(void);
 
 /* HyperRAM as USB buffer, trigger recording and SD card buffer, see
  * can_buffers.h. Only in the gs_usb build. */
+#ifndef BA2_HYPERRAM_BUFFERS
 #define BA2_HYPERRAM_BUFFERS \
     (BA2_CAN_HOST_CONTROLLED && BA2_ENABLE_HYPERRAM)
+#endif
+/* Trigger after power-up: 1 = bus errors, 0 = off, 2 = record without ever
+ * triggering (test: HyperRAM writes all the time). */
+#ifndef BA2_TRIGGER_AT_BOOT
+#define BA2_TRIGGER_AT_BOOT      1
+#endif
+/* Slew rate of the HyperRAM pins, 0 (slow) to 3 (fastest, CubeMX setting).
+ * Fast edges disturb CAN reception on Rev B #1, see HW-016. */
+#ifndef BA2_HYPERRAM_PIN_SPEED
+#define BA2_HYPERRAM_PIN_SPEED   3
+#endif
+/* HyperRAM clock = 264 MHz / this. 11 = 24 MHz (CubeMX setting). */
+#ifndef BA2_HYPERRAM_CLOCK_DIVIDER
+#define BA2_HYPERRAM_CLOCK_DIVIDER 11
+#endif
 /* 1 = log to the SD card while a PC uses the channels too. */
 #ifndef BA2_SD_LOG_WITH_USB
 #define BA2_SD_LOG_WITH_USB      0

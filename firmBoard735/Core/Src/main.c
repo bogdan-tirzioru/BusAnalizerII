@@ -574,6 +574,13 @@ static void MX_OCTOSPI1_Init(void)
     Error_Handler();
   }
   /* USER CODE BEGIN OCTOSPI1_Init 2 */
+#if BA2_HYPERRAM_CLOCK_DIVIDER != 11
+  /* Refresh is in HyperRAM clocks: keep chip select below the RAM's 4 us. */
+  MODIFY_REG(hospi1.Instance->DCR2, OCTOSPI_DCR2_PRESCALER,
+             (BA2_HYPERRAM_CLOCK_DIVIDER - 1U) << OCTOSPI_DCR2_PRESCALER_Pos);
+  hospi1.Instance->DCR4 = (80U * 11U) / BA2_HYPERRAM_CLOCK_DIVIDER - 1U;
+  while (__HAL_OSPI_GET_FLAG(&hospi1, HAL_OSPI_FLAG_BUSY) != 0U) {}
+#endif
 
   /* USER CODE END OCTOSPI1_Init 2 */
 
