@@ -31,8 +31,9 @@ New issues get the next free ID and go under **To be reviewed** until confirmed.
 | HW-009 | Rev B | BOM | BOM values missing or mismatched (R5, Q3, Res2 lines, IC1 order code) | Review | Open | Rev B build |
 | HW-012 | Rev B | USB VBUS sense | USB3300 VBUS sense taken from shared +5V; FS port has no VBUS sense | Review (pin audit) | Open | Rev C |
 | HW-013 | Rev B | USB3300 power | VDDA1.8 (IC2 pin 29) missing 0.1 µF in parallel with 4.7 µF | Review (pin audit) | Open | Rev C |
-| HW-014 | Rev B | CAN2 transceiver | U2 must be a TJA1044 variant with VIO on pin 5; ordered code unverified | Review (pin audit) | Open | Rev B build |
+| HW-014 | Rev B | CAN2 transceiver | U2 must be a TJA1044 variant with VIO on pin 5; right part fitted on #1 | Review (pin audit) | Open (checked on #1) | Rev B build |
 | HW-016 | Rev B | CAN FD 5 Mbit/s | 0.1–0.3 % of CAN FD frames lost at 5 Mbit/s data rate on J4 and J5; not reproduced on 2026-12-22, cause not found | Hardware (HIL) | Open, to investigate | — |
+| HW-017 | Rev B | CAN2 ESD protection | C43 behind D3 disturbs the first frame after a pause on CAN FD with 4 and 5 Mbit/s | Hardware (HIL) | Open (C43 removed on #1) | Rev C |
 
 **Design options**
 
@@ -157,7 +158,7 @@ Issues found in design reviews and not yet confirmed. Review each one; move it t
 - **Problem:**
   - R5 (X1 oscillator to USB3300 XI) has no value. If it is not fitted, the USB3300 has no clock.
   - Q3 (HSE crystal, ABM3B) has no frequency. Firmware assumes 8 MHz (HSE_VALUE, PLLM=1/PLLN=66).
-  - R17/R19, R28/R29, R30/R31/R38/R39, R32–R35, R36/R37 show only "Res2" in the BOM. The values (100 Ω, 3.3 kΩ, 62 Ω, 0.1 Ω, 470 kΩ) are only in the schematic.
+  - R17/R19, R28/R29, R30/R31/R38/R39, R32–R35, R36/R37 show only "Res2" in the BOM. The values (100 Ω, 3.3 kΩ, 62 Ω, 0.1 Ω, 470 kΩ) are only in the schematic. On board #1 the resistor next to U2, most likely R28, is marked 335 (3.3 MΩ) instead of 332 (3.3 kΩ); check and replace it.
   - IC1 is STM32H735ZGT6 in the schematic, but the supplier part is 511-STM32H725ZET6 (512 KB flash instead of 1 MB, no crypto). The linker script assumes 1024 KB.
 - **Fix:**
   - [ ] Before assembly: fit R5 = 0 Ω (or 22–33 Ω), Q3 = 8 MHz, and put the schematic values in the BOM.
@@ -194,11 +195,13 @@ Issues found in design reviews and not yet confirmed. Review each one; move it t
 - **Board:** Rev B
 - **Found:** 2026-11-29, pin-by-pin audit
 - **Source:** Review (BOM)
-- **Problem:** U2 is wired with VCC (pin 3) = +5V and pin 5 = +3V3 (VIO in the schematic). Only the VIO variants of the TJA1044 (for example TJA1044GT) use pin 5 as VIO. On the plain TJA1044T, pin 5 is not connected and TXD/RXD are referenced to the 5 V supply. The BOM orders 771-TJA1044DT0Z, which was not checked against NXP's variant list.
+- **Problem:** U2 is wired with VCC (pin 3) = +5V and pin 5 = +3V3 (VIO in the schematic). Only the VIO variants of the TJA1044 (TJA1044GT/3, TJA1044BT and TJA1044D) use pin 5 as VIO. On the plain TJA1044T and TJA1044GT, pin 5 is not connected. The TJA1044T is also only specified up to 1 Mbit/s. Sources: NXP TJA1044 data sheet and application hints AH1308.
 - **Impact:** With a non-VIO part, RXD swings to 5 V (PF6 is 5 V tolerant, so it survives) and the 3.3 V TXD high level from PF7 may be below the transceiver's input threshold. CAN2 could fail to transmit.
 - **Fix:**
-  - [ ] Before assembly, confirm the ordered part has VIO on pin 5. If not, order a TJA1044GT (or another VIO variant).
-- **Status:** Open
+  - [ ] Before assembly, confirm the ordered part has VIO on pin 5. If not, order a TJA1044GT/3 (or another VIO variant).
+  - [ ] Correct the BOM. It orders 771-TJA1044DT0Z, a VIO variant according to AH1308. Its data rate is unclear: a distributor gives 5 Mbit/s, NXP's product page mentions 2 Mbit/s.
+- **Board #1 (2026-12-23):** U2 is marked A1044G3. Sellers list that marking as TJA1044GT/3, which has VIO and is specified up to 5 Mbit/s.
+- **Status:** Open (right part on #1, BOM not corrected)
 
 ### HW-016 — CAN FD frames lost at 5 Mbit/s data rate
 
@@ -206,15 +209,30 @@ Issues found in design reviews and not yet confirmed. Review each one; move it t
 - **Found:** 2026-12-21, Jenkins HIL against the BA1 generator_CAN (CAN FD + BRS, 64-byte frames, 50 % load)
 - **Source:** Hardware
 - **Symptom:** At 1 Mbit/s nominal / 5 Mbit/s data, both channels miss 0.1–0.3 % of frames (J4 roughly twice as many as J5), always the same frames on both, with FDCAN form errors (LEC=2) and hundreds of logged protocol errors per run. Frames that arrive are all correct. The generator's own receiver sees no errors.
-- **Not the cause (tested):** classic 1 Mbit/s and CAN FD 1M/2M lose 0 frames on both channels (Jenkins #38, #41); FDCAN clock is exactly 80 MHz from the 8 MHz HSE (J-Link register read); J4 and J5 originally had no termination fitted (only the generator's, 62 Ω measured); Bogdan then reworked the termination toward the two bus ends (R30/R38, R31/R39 62 Ω, generator's removed; final resistance not yet measured), and the loss did not change; data sample point 75 % was worse than 81.25 %.
+- **Not the cause (tested):** classic 1 Mbit/s and CAN FD 1M/2M lose 0 frames on both channels (Jenkins #38, #41); FDCAN clock is exactly 80 MHz from the 8 MHz HSE (J-Link register read); J4 and J5 originally had no termination fitted (only the generator's, 62 Ω measured); Bogdan then reworked the termination toward the two bus ends (R30/R38, R31/R39 62 Ω, generator's removed; measured 2026-12-23: 123.2 Ω at each connector, 61.4 Ω with both connected), and the loss did not change; data sample point 75 % was worse than 81.25 %.
 - **Still to check:**
   - [ ] Scope CANH, CANL and CANH − CANL at J4 during the 5 Mbit/s data phase (ringing, slow edges, noise).
-  - [ ] Part numbers and CAN FD rating of the generator's transceivers and of U2 (TJA1044 vs TJA1044GT, see HW-014).
+  - [ ] Part numbers and CAN FD rating of the generator's transceivers and of U2 (U2 on #1 is a TJA1044GT/3, fine for 5 Mbit/s, see HW-014).
   - [ ] Twisted-pair cabling instead of flat ribbon, away from power and USB cables.
   - [ ] Clock accuracy of both boards' 8 MHz crystals.
 - **Not reproduced (2026-12-22):** 10 of 10 SocketCAN runs of 30 s at 1M/5M and 100 % load lost 0 frames on J4 and J5 (Jenkins #82–#91). Cabling and firmware mode (gs_usb instead of CDC + HyperRAM capture) both changed since 2026-12-21, so the cause is still unproven.
 - **Workaround:** none by default; since 2026-12-22 the default data rate is 5 Mbit/s again (it was 2 Mbit/s from 2026-12-21). If the loss returns, use 2 Mbit/s: `BA2_CAN_DATA_BITRATE` 2000000U in the CDC build, `ip link ... dbitrate 2000000` with gs_usb.
 - **Status:** Open, to investigate (Bogdan, 2026-12-21)
+
+### HW-017 — C43 behind D3 disturbs CAN FD after a pause
+
+- **Board:** Rev B #1, J4 (CAN2). J5 (CAN1) has the same circuit with D4 and C45.
+- **Found:** 2026-12-22, cause found 2026-12-23 with the BA1 generator_CAN and the `quiet_bus` test list
+- **Source:** Hardware
+- **Symptom:** With 1 Mbit/s nominal and 4 or 5 Mbit/s data rate, frames fail after a pause. After 25 ms J4 loses about half of them. From 30 ms on the generator sees bus errors itself, repeats almost every frame and goes bus-off. It also happens with BA2 unpowered. Up to 2 Mbit/s data rate, with 500 kbit/s nominal, or without long pauses there are no errors.
+- **Cause (proven by removing it):** C43 (330 nF from the common pin of D3 to ground, with R36 470 kΩ in parallel). With C43 fitted, 9 of 18 generator settings had errors and J4 lost 171 of 400 frames after 25 ms pauses (Jenkins #106). With only C43 removed, all 18 settings and all 15 `quiet_bus` scenarios were clean, twice (Jenkins #107, #108).
+- **Likely mechanism (not measured):** D3 (MMBZ27VCLT1G) is a common cathode part. C43 is charged from CANH through D3 and discharges through R36 during a pause. The next frame recharges it and that load distorts the signal.
+- **Not the cause (tested):** BA2 firmware, the generator, the termination (see HW-016) and the type of U2 (HW-014).
+- **Workaround on Rev B:** Remove C43 and leave its pads open. Do not bridge them: with a common cathode part, CANH and CANL would conduct to ground through D3. J4 then has little ESD protection, so use it on the bench only.
+- **Fix for next revision:**
+  - [ ] Replace D3, C43 and R36 with a bidirectional, low-capacitance ESD protection part made for CAN FD, common pin directly on ground.
+  - [ ] Same for D4, C45 and R37 on CAN1 (to GND2). No errors were seen there without C43.
+- **Status:** Open (C43 removed on #1, 2026-12-23)
 
 ## Design options
 
