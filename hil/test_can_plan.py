@@ -223,6 +223,7 @@ def test_directives():
         s, = load("[x]\ncan fd 1m 5m\ncount 5\n@listen j5 can classic 500k\n@expect j5 none\n")
         assert s.silent == {1} and list(s.listen) == [1]
         assert can_suite.bus_settings(s.listen[1])[3] == "500000"
+        assert can_suite.ranges([0, 5, 6, 7, 9]) == "0, 5-7, 9"
         got = [(0.0, raw(s.plan.frame(0)))]
         assert can_suite.Result(s.plan, [], True).ok
         assert not can_suite.Result(s.plan, got, True).ok
