@@ -68,6 +68,14 @@ tools/ba2_capture.py convert LOG00001.BA2 drive.log
 
 At full load the logs grow by about 1 MB/s. A new file starts at 1 GiB.
 
+## HyperRAM speed
+
+The HyperRAM runs slowly on purpose, because its fast edges disturbed CAN
+reception ([HW-016](HW_ISSUES.md)). It still copies about 13 MB/s; both CAN
+channels at full load need about 1 MB/s per part. After changing one of the
+`BA2_HYPERRAM_*` settings in `main.h`, run the profiles `hyperram_full` and
+`usb_buffer`.
+
 ## Checking it
 
 The console prints one line per second:

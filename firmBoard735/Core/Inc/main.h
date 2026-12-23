@@ -105,8 +105,7 @@ void Error_Handler(void);
  * clock, same time quanta). Default 1 Mbit/s nominal, 5 Mbit/s data: set the
  * generator with "can fd 1m 5m". Nominal: 500000 or 1000000.
  * Data: 2000000 or 5000000. 5 Mbit/s lost 0.1-0.3 % of frames on
- * Rev B #1 on 2026-12-21 but none in 10 runs on 2026-12-22 (cause not
- * found, see docs/HW_ISSUES.md HW-016); 2000000U is the fallback.
+ * Rev B #1 while the HyperRAM was in use, see docs/HW_ISSUES.md HW-016.
  * The controller runs in FD+BRS format, so it also receives classic
  * frames at the nominal rate (generator "can classic 1m" / "500k").
  */
@@ -185,12 +184,12 @@ void Error_Handler(void);
 #ifndef BA2_HYPERRAM_PIN_SPEED
 #define BA2_HYPERRAM_PIN_SPEED   0
 #endif
-/* Output drivers of the HyperRAM chip, CR0 bits 14:12: 0 = chip default
- * (34 ohm), 1 = 115, 2 = 67, 3 = 46 ohm. Weaker drivers might disturb CAN less
- * while the chip is read, but at 1 the full test had 17,177 bad words, all on
- * DQ4 (Rev B #1, Jenkins #184). Run BA2_HYPERRAM_FULL_TEST after a change. */
+/* Output drivers of the HyperRAM chip, CR0 bits 14:12: 1 = 115 ohm (weakest),
+ * 2 = 67, 3 = 46, 0 = chip default, 34 ohm. Reading with the default disturbs
+ * CAN (HW-016). Needs BA2_HYPERRAM_DQS_DELAY; run BA2_HYPERRAM_FULL_TEST after
+ * a change. */
 #ifndef BA2_HYPERRAM_DRIVE
-#define BA2_HYPERRAM_DRIVE       0
+#define BA2_HYPERRAM_DRIVE       1
 #endif
 /* Delay of the HyperRAM's data strobe RWDS in steps of about 5.5 ns, 0 = none.
  * It must land near the middle of a data bit: 38 ns at divider 20 (3 steps),
