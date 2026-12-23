@@ -80,7 +80,7 @@ static struct
 {
   CAN_TriggerState state;
   CAN_TriggerConfig config;
-  uint32_t total;     /* records written since it was armed */
+  uint32_t total;     /* records written, less whole rings  */
   uint32_t sequence;  /* trigger record in the SRAM queue   */
   uint32_t position;  /* the same, counted like total       */
   bool position_known;
@@ -135,10 +135,14 @@ static void Trigger_Arm(const CAN_TriggerConfig *config)
   {
     trigger.config.post_ms = 1U;
   }
-  trigger.total = 0U;
+  /* Another trigger while waiting for one keeps what is recorded so far. */
+  if (trigger.state != CAN_TRIGGER_ARMED)
+  {
+    trigger.total = 0U;
+    trigger.lost = 0U;
+    trigger.last_copy = HAL_GetTick();
+  }
   trigger.position_known = false;
-  trigger.lost = 0U;
-  trigger.last_copy = HAL_GetTick();
   trigger.state = CAN_TRIGGER_ARMED;
   CAN_CaptureBuffer_SetReader(CAN_READER_TRIGGER, true);
   Console_Printf("TRIGGER armed: bus error=%u id=%u (%lX mask %lX) "
@@ -591,6 +595,12 @@ static void Finish(void)
         trigger.position_known = true;
       }
       trigger.total += op.size;
+      if ((trigger.state == CAN_TRIGGER_ARMED) &&
+          (trigger.total >= (2U * CAN_BUFFERS_TRIGGER_RECORDS)))
+      {
+        /* Same place in the ring; the counter must not overflow after days. */
+        trigger.total -= CAN_BUFFERS_TRIGGER_RECORDS;
+      }
       break;
 
     case OP_SD_IN:

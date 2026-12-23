@@ -25,7 +25,8 @@ the CPU limits.
 BA2 records all CAN traffic all the time, also while SavvyCAN or candump use
 can0 and can1. After power-up the trigger is armed for bus errors and records
 2 s after the first one. The recording then stays until the trigger is armed
-again. CAN must be running (`ip link set can0 up ...`).
+again. Choosing another trigger while it waits keeps what is recorded so far.
+CAN must be running (`ip link set can0 up ...`).
 
 One-time setup on the PC, so that no sudo is needed (your user must be in the
 group `plugdev`):

@@ -192,10 +192,12 @@ static void TestStalls(uint32_t stall_ms, bool expect_loss)
 
 static void TestTrigger(void)
 {
-  CAN_TriggerConfig c = { CAN_TRIGGER_ON_ID, 0x7A5U, 0x7FFU, 0U, 1U, 1000U };
+  CAN_TriggerConfig c = { CAN_TRIGGER_ON_ID, 0x7A4U, 0x7FFU, 0U, 1U, 1000U };
   CAN_BuffersStatus s; uint32_t trigger_counter, first = 0U, frames = 0U, i;
   Reset(); CAN_Buffers_RequestArm(&c);
-  for (i = 0U; i < 120000U; i++) { Traffic(); UsbTake(3U); Step(); }
+  for (i = 0U; i < 130000U; i++) { Traffic(); UsbTake(3U); Step(); }
+  c.id = 0x7A5U; CAN_Buffers_RequestArm(&c);   /* must keep the recording */
+  for (i = 0U; i < 5000U; i++) { Traffic(); UsbTake(3U); Step(); }
   CAN_Buffers_GetStatus(&s); CHECK(s.trigger_state == CAN_TRIGGER_ARMED);
   CHECK(!CAN_Buffers_RequestRead(0U));
   trigger_counter = next_counter; PushFrame(0x7A5U);
