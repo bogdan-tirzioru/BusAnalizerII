@@ -246,7 +246,7 @@ Issues found in design reviews and not yet confirmed. Review each one; move it t
 - **Likely cause (not proven):** BA2 only listens (bus monitoring mode), so it can't send an error frame. After the error it seems to lose its place, takes parts of the running frames for new errors, and recovers only at a gap. This may be a property of the MCU's CAN controller and not of the board.
 - **Not the cause (tested):** the generator's bit timing (old and new timing both lose frames at the bad moment).
 - **Effect:** a log from a faulty bus can have gaps. The other nodes don't notice, so the frame isn't sent again for BA2.
-- **To repeat it:** `HIL_CAN_SUITE=error_moments`, needs generator firmware with `disturb shift`. The losses are partly chance: with 280 destroyed frames per moment, only the one at 100 ns showed them (J4 lost 35, Jenkins #162). The suite destroys more frames since then, but one pass still doesn't prove a fix.
+- **To repeat it:** `HIL_CAN_SUITE=error_moments`, needs generator firmware with `disturb shift`. The losses are partly chance: with 280 destroyed frames per moment, only the one at 100 ns showed them (J4 lost 35, Jenkins #162). With more destroyed frames and mixed traffic it failed at 50 to 200 ns, on J4 and J5 (up to 5 frames lost per scenario, Jenkins #163). One pass doesn't prove a fix.
 - **Still to check:**
   - [ ] Whether a firmware setting or a restart of the channel after a series of errors helps.
   - [ ] Whether it also happens in normal mode, with acknowledge.
