@@ -57,9 +57,10 @@ CHANNELS = {"both": (0, 1), "j4": (0,), "j5": (1,)}
 
 # Rig with Rev B #1 (2026-12-22, cause still open): the first frames after a
 # quiet bus fail, seen after 12 ms and more, none at 10 ms (100 frames/s) or
-# below. Mostly J4 loses them. After longer pauses the generator sees bus errors
-# too and repeats the frame. Set to None once this is repaired.
-KNOWN_FAULT = {"channel": 0, "quiet_ms": 10.0,
+# below, only with 4 and 5 Mbit/s data rate. J4 loses most, J5 single ones. After
+# 30 ms and more the generator sees bus errors too and repeats the frame. Set to
+# None once this is repaired.
+KNOWN_FAULT = {"quiet_ms": 10.0,
                "text": "frames fail after a quiet bus"}
 # A single error at the start of a run (8 on the transmit error counter) is only
 # mentioned; from here on the bus counts as faulty.
@@ -287,13 +288,21 @@ class Result:
         after such a frame that is missing too."""
         if self.silent or not self.missing or self.wrong or self.repeated:
             return False
+        seen = {}                             # when any channel got a frame
+        for r in (*others, self):
+            seen.update(r.received)
         for c in range(1, self.plan.count):   # before frame 0 the bus is quiet
             if c in self.received or c - 1 not in self.received:
                 continue
-            pause = next(((o.received[c] - o.received[c - 1]) * 1000 for o in others
-                          if c in o.received and c - 1 in o.received),
-                         self.plan.pause_before(c) * 1000)
-            if pause < quiet_ms:
+            if c in seen:
+                pause = seen[c] - seen[c - 1]
+            else:
+                # Nobody got it. With random pauses only the time up to the
+                # next frame is known.
+                pause = self.plan.pause_before(c)
+                if self.plan.longest_pause() > pause > 0 and c + 1 in seen:
+                    pause = seen[c + 1] - seen[c - 1]
+            if pause * 1000 < quiet_ms:
                 return False
         return True
 
@@ -354,12 +363,9 @@ def judge(verdict, results, drops, known=KNOWN_FAULT, bus=None):
     if verdict or not known or any(drops.values()):
         return "FAIL"
     if bus_fault:
-        # Every node suffers, so either channel may lose frames.
         plan = next(iter(results.values())).plan
         if plan.longest_pause() * 1000 < known["quiet_ms"]:
             return "FAIL"
-    elif bad != [known["channel"]]:
-        return "FAIL"
     for c in bad:
         others = [r for k, r in results.items() if k != c and not r.silent]
         if not results[c].only_quiet_losses(others, known["quiet_ms"]):
@@ -377,9 +383,10 @@ def run_scenario(s, gen, ifaces, ip):
     for c in s.commands:
         gen.command(c)
     gen.command("stop")   # a rate or gap command starts the traffic
-    # Up to 32 frames are still queued in the generator. They must be gone
-    # before the channels open.
-    time.sleep(0.05 + 32 * plan.frame_time())
+    # Up to 32 frames are still queued in the generator, or stuck in it after a
+    # bus-off. 'count' answers only when they are sent or dropped.
+    gen.command(f"count {plan.count}")
+    time.sleep(0.05)
 
     receivers = []
     try:

@@ -131,7 +131,7 @@ def test_errors_on_purpose():
 
 
 def test_known_fault():
-    """Only J4 losses after a quiet bus count as the known fault."""
+    """Only losses after a quiet bus count as the known fault."""
     def verdict(commands, lost, step, channel=0, other=True, damage=None):
         plan = make_plan(commands)
         n = plan.count
@@ -151,7 +151,7 @@ def test_known_fault():
     assert verdict(quiet, set(), 0.02) == "PASS"
     assert verdict(quiet, {0, 7, 8, 99}, 0.02) == "KNOWN"
     assert verdict(quiet, {7}, 0.02, other=False) == "KNOWN"   # planned pause
-    assert verdict(quiet, {7}, 0.02, channel=1) == "FAIL"      # J5 is healthy
+    assert verdict(quiet, {7}, 0.02, channel=1) == "KNOWN"     # J5 has it too
     assert verdict(quiet, {7}, 0.02, damage=50) == "FAIL"
     assert verdict(busy, {0}, 0.001) == "KNOWN"                # quiet before the start
     assert verdict(busy, {7}, 0.001) == "FAIL"
@@ -163,9 +163,17 @@ def test_known_fault():
 
     plan = make_plan(quiet)
     results = {0: can_suite.Result(plan, []), 1: can_suite.Result(plan, [])}
-    assert can_suite.judge("", results, {0: 0, 1: 0}) == "FAIL"   # both channels
+    assert can_suite.judge("", results, {0: 5, 1: 0}) == "FAIL"
     assert can_suite.judge("", {0: results[0]}, {0: 5}) == "FAIL"  # Linux dropped
     assert can_suite.judge("GENDONE", {0: results[0]}, {0: 0}) == "FAIL"
+
+    # Random pauses: frame 7 was lost on both channels, frame 20 on one.
+    for step, want in ((0.02, "KNOWN"), (0.002, "FAIL")):
+        plan = make_plan(["can fd 1m 5m", "gap 1ms 40ms", "count 50"])
+        frames = [(i * step, raw(plan.frame(i))) for i in range(50)]
+        results = {c: can_suite.Result(plan, [f for i, f in enumerate(frames) if i not in lost])
+                   for c, lost in ((0, {7, 20}), (1, {7, 19}))}
+        assert can_suite.judge("", results, {0: 0, 1: 0}) == want
 
     # Bus errors seen by the generator, although every frame arrived.
     def bus_verdict(commands, *lines, lost=()):
@@ -187,7 +195,7 @@ def test_known_fault():
     assert bus_verdict(slow, off, lost={7}) == "KNOWN"
     assert bus_verdict(busy, much) == "FAIL"
     assert bus_verdict(busy, off) == "FAIL"
-    print("the known J4 fault is told apart from other failures")
+    print("the known fault after a quiet bus is told apart from other failures")
 
 
 def test_directives():
