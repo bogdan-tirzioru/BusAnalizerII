@@ -176,14 +176,18 @@ void Error_Handler(void);
 #ifndef BA2_TRIGGER_AT_BOOT
 #define BA2_TRIGGER_AT_BOOT      1
 #endif
-/* Slew rate of the HyperRAM pins, 0 (slow) to 3 (fastest, CubeMX setting).
- * Fast edges disturb CAN reception on Rev B #1, see HW-016. */
+/*
+ * Slew rate of the HyperRAM pins, 0 (slow) to 3 (fastest, CubeMX setting).
+ * Fast edges disturb CAN reception on Rev B #1 (HW-016): only 0 lost no
+ * frames at 1M/5M. The clock is slower with it, because the MCU's slow pins
+ * are only specified up to about 13 MHz (DS13312 table 57).
+ */
 #ifndef BA2_HYPERRAM_PIN_SPEED
-#define BA2_HYPERRAM_PIN_SPEED   3
+#define BA2_HYPERRAM_PIN_SPEED   0
 #endif
-/* HyperRAM clock = 264 MHz / this. 11 = 24 MHz (CubeMX setting). */
+/* HyperRAM clock = 264 MHz / this. 20 = 13.2 MHz, 11 = 24 MHz (CubeMX). */
 #ifndef BA2_HYPERRAM_CLOCK_DIVIDER
-#define BA2_HYPERRAM_CLOCK_DIVIDER 11
+#define BA2_HYPERRAM_CLOCK_DIVIDER 20
 #endif
 /* 1 = log to the SD card while a PC uses the channels too. */
 #ifndef BA2_SD_LOG_WITH_USB
