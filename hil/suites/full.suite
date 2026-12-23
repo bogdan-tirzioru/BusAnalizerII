@@ -1,5 +1,5 @@
-# Everything except 'limits' (may fail without a fault), 'error_moments' (fails
-# on Rev B #1, HW-018) and 'soak' (long).
+# Everything except 'limits' (may fail without a fault), 'error_moments' (mostly
+# fails on Rev B #1, HW-018) and 'soak' (long).
 # The last three need generator firmware with 'frame remote', 'id mix', 'esi'
 # and 'disturb'; an older one stops the run there with a clear message.
 @include formats
