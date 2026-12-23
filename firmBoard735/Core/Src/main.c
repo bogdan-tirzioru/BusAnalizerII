@@ -172,6 +172,10 @@ int main(void)
 
   HyperRAM_Test_ConfigRegisters();
   HyperRAM_Test_BurstStress();
+  HyperRAM_Test_Size();
+#if BA2_HYPERRAM_FULL_TEST
+  HyperRAM_Test_Full(BA2_HYPERRAM_FULL_TEST);
+#endif
 #endif
 
 #if BA2_ENABLE_SD
@@ -518,7 +522,7 @@ static void MX_OCTOSPI1_Init(void)
   hospi1.Init.FifoThreshold = 4;
   hospi1.Init.DualQuad = HAL_OSPI_DUALQUAD_DISABLE;
   hospi1.Init.MemoryType = HAL_OSPI_MEMTYPE_HYPERBUS;
-  hospi1.Init.DeviceSize = 23;
+  hospi1.Init.DeviceSize = 24;
   hospi1.Init.ChipSelectHighTime = 8;
   hospi1.Init.FreeRunningClock = HAL_OSPI_FREERUNCLK_DISABLE;
   hospi1.Init.ClockMode = HAL_OSPI_CLOCK_MODE_0;
@@ -526,7 +530,7 @@ static void MX_OCTOSPI1_Init(void)
   hospi1.Init.ClockPrescaler = 11;
   hospi1.Init.SampleShifting = HAL_OSPI_SAMPLE_SHIFTING_NONE;
   hospi1.Init.DelayHoldQuarterCycle = HAL_OSPI_DHQC_ENABLE;
-  hospi1.Init.ChipSelectBoundary = 0;
+  hospi1.Init.ChipSelectBoundary = 23;
   hospi1.Init.DelayBlockBypass = HAL_OSPI_DELAY_BLOCK_USED;
   hospi1.Init.MaxTran = 0;
   hospi1.Init.Refresh = 79;

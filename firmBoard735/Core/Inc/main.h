@@ -72,6 +72,12 @@ void Error_Handler(void);
 
 /* USER CODE BEGIN Private defines */
 
+/* Optional switch overrides for one build, written by the Jenkins job
+ * (FIRMWARE_DEFINES) or by hand. The file is not in git. */
+#if __has_include("ba2_build_config.h")
+#include "ba2_build_config.h"
+#endif
+
 /*
  * Feature switches. 1 = block is initialised and run, 0 = skipped.
  * Clock, GPIO, DMA and USART1 (console) are always on.
@@ -123,6 +129,14 @@ void Error_Handler(void);
 #endif
 #ifndef BA2_ENABLE_HYPERRAM
 #define BA2_ENABLE_HYPERRAM  1  /* OCTOSPI1 HyperRAM and its tests       */
+#endif
+/* IC3 S70KL1282: 128 Mbit, two 8 MiB dies. Matches OCTOSPI1 DeviceSize 24;
+ * ChipSelectBoundary 23 splits bursts at the die boundary. */
+#define BA2_HYPERRAM_SIZE_BYTES  (16U * 1024U * 1024U)
+/* Passes of the full 16 MiB pattern test at boot, 0 = off. It delays the
+ * start of CAN and USB streaming, so it is off in normal firmware. */
+#ifndef BA2_HYPERRAM_FULL_TEST
+#define BA2_HYPERRAM_FULL_TEST   0
 #endif
 #ifndef BA2_ENABLE_RTC
 #define BA2_ENABLE_RTC       0  /* RTC init and RTC test                 */

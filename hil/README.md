@@ -79,13 +79,19 @@ Build with parameters, tick `RUN_HIL`, pick a profile:
 | Profile | Checks | Firmware needs |
 | --- | --- | --- |
 | `boot` | banner, CPU clock, board ID, main-loop `CAN rx=` heartbeat, no `FAIL`/fault text | anything |
-| `hyperram` (default) | `boot` + HyperRAM memory, config register and burst stress tests, 0 byte errors | `BA2_ENABLE_HYPERRAM=1` (master default) |
+| `hyperram` (default) | `boot` + HyperRAM memory, config register, burst stress and size tests (both dies, all address bits, die boundary), 0 byte errors | `BA2_ENABLE_HYPERRAM=1` (master default) |
+| `hyperram_full` | `hyperram` + four patterns written to and read from all 16 MiB, one after a 10 s hold | `BA2_HYPERRAM_FULL_TEST=<passes>`; Jenkins adds `=1` when `FIRMWARE_DEFINES` does not set it. Set `HIL_SECONDS` to 120 per pass |
 | `can` | `boot` + at least 1000 frames received, 0 drop/FIFO lost/errors | `BA2_ENABLE_CAN=1`, generator wired to J4, `HIL_CANGEN_CMDS` set |
 | `can_iso` | `can` + at least 1000 frames on J5 (`CANCH j5rx=`), 0 J5 errors/FIFO lost | `BA2_ENABLE_CAN_ISO=1`, generator wired to J5, `HIL_CANGEN_CMDS` set |
 | `usb` | `boot` lines + USB HS init, `speed=HS`, then a host-side CDC echo after the capture | `BA2_ENABLE_USB=1`, J1 cabled to the rig PC |
 | `combined` | `usb` + `can_iso`, with the CDC echo (`HIL_USB_SECONDS`, default 15) running during the CAN capture | all of the above with `BA2_USB_CLASS=BA2_USB_CLASS_CDC` |
 | `socketcan` | USB HS gs_usb: Linux brings the BA2 interfaces up listen-only (`HIL_CAN_BITRATE`/`HIL_CAN_DBITRATE`, default 1M/5M) and `hil/socketcan_check.py` counts the generator frames on J4 and J5 for `HIL_USB_SECONDS`: at least 1000 each, no counter gaps, no kernel RX drops; console shows both channels started and no drops/FIFO lost | `BA2_USB_CLASS=BA2_USB_CLASS_GS_USB` (default), `BA2_ENABLE_CAN_ISO=1`, J1 cabled, generator running, one-time setup below |
 | `can_suite` | Many CAN scenarios after one flash: `hil/can_suite.py` runs the list `HIL_CAN_SUITE` and checks every frame on J4 and J5 (or only `HIL_CAN_CHANNELS`), see [CAN suites](#can-suites) | as `socketcan`, plus generator firmware with the scenario commands |
+
+`FIRMWARE_DEFINES` changes firmware switches for one build without a commit:
+one `NAME=VALUE` per line, for example `BA2_USB_CLASS=BA2_USB_CLASS_CDC`. The
+job writes them to `Core/Inc/ba2_build_config.h`, which `main.h` includes when
+it exists.
 
 The `can` and `can_iso` profiles also need the board's HyperRAM capture
 sequence check (`HYPERRAM CAPTURE VERIFY: PASS`), which prints after 100,000

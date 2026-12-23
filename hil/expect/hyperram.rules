@@ -1,9 +1,10 @@
 # Boot + HyperRAM tests that master runs at power-up (BA2_ENABLE_HYPERRAM=1):
-# HyperRAM_Test_Memory, _ConfigRegisters, _BurstStress, then the main loop.
+# HyperRAM_Test_Memory, _ConfigRegisters, _BurstStress, _Size, then the main loop.
 include  boot.rules
 order    HYPERRAM MEMORY TEST: PASS
 order    --- HYPERRAM CONFIG REGISTER TEST ---
 order    HYPERRAM BURST STRESS: PASS
+order    HYPERRAM SIZE TEST: PASS
 max_last 0 Byte errors\s*:\s*(\d+)
 # End after the first main-loop status line (about 1 s after the tests).
 stop     CAN rx=\d+

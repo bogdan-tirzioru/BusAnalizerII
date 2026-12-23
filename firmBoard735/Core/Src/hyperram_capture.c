@@ -11,8 +11,8 @@ extern OSPI_HandleTypeDef hospi1;
 extern FDCAN_HandleTypeDef hfdcan1;
 extern FDCAN_HandleTypeDef hfdcan3;
 
-/* Physical S27KL0641 fitted on the board: 8 MiB. */
-#define HYPERRAM_SIZE_BYTES             (8U * 1024U * 1024U)
+/* S70KL1282 fitted on the board: 16 MiB. */
+#define HYPERRAM_SIZE_BYTES             BA2_HYPERRAM_SIZE_BYTES
 
 /* Keep the first 4 KiB free for future capture metadata/header. */
 #define HYPERRAM_CAPTURE_BASE_ADDRESS   0x00001000U
@@ -41,8 +41,11 @@ extern FDCAN_HandleTypeDef hfdcan3;
  * Keep a 100k-frame regression test in normal firmware.  The stop point is
  * below the full-record HyperRAM capacity and leaves room to drain the
  * 4096-frame SRAM queue plus both 64-frame FDCAN FIFOs before readback.
+ * 100000 frames stay in the first die; 200000 also fill the second one.
  */
+#ifndef HYPERRAM_VERIFY_STOP_AT_FRAMES
 #define HYPERRAM_VERIFY_STOP_AT_FRAMES  100000U
+#endif
 #define HYPERRAM_VERIFY_MAX_DETAILS     16U
 
 _Static_assert(

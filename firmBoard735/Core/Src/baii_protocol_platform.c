@@ -12,7 +12,7 @@
  * Keep this value synchronized with PeriphCommonClock_Config().
  */
 #define BAII_FDCAN_KERNEL_CLOCK_HZ  80000000UL
-#define BAII_HYPERRAM_SIZE_BYTES    (8UL * 1024UL * 1024UL)
+#define BAII_HYPERRAM_SIZE_BYTES    BA2_HYPERRAM_SIZE_BYTES
 
 #define BAII_FW_VERSION_MAJOR       0U
 #define BAII_FW_VERSION_MINOR       1U
