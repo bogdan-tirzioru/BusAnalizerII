@@ -55,11 +55,15 @@ from socketcan_check import (CAN_EFF_FLAG, CAN_ERR_FLAG, CAN_RAW_FD_FRAMES,  # n
 CHANNEL = {0: "J4", 1: "J5"}
 CHANNELS = {"both": (0, 1), "j4": (0,), "j5": (1,)}
 
-# Rev B #1 (2026-12-22, cause still open): J4 loses single frames that follow a
-# quiet bus. Losses were seen after 12 ms and more, none at 10 ms (100 frames/s)
-# or below. Set to None once J4 is repaired, so that a loss fails again.
+# Rig with Rev B #1 (2026-12-22, cause still open): the first frames after a
+# quiet bus fail, seen after 12 ms and more, none at 10 ms (100 frames/s) or
+# below. Mostly J4 loses them. After longer pauses the generator sees bus errors
+# too and repeats the frame. Set to None once this is repaired.
 KNOWN_FAULT = {"channel": 0, "quiet_ms": 10.0,
-               "text": "J4 loses frames after a quiet bus"}
+               "text": "frames fail after a quiet bus"}
+# A single error at the start of a run (8 on the transmit error counter) is only
+# mentioned; from here on the bus counts as faulty.
+TEC_FAULT = 32
 
 CAN_RAW_ERR_FILTER = 2
 SO_TIMESTAMPNS = 35
@@ -279,11 +283,12 @@ class Result:
 
     def only_quiet_losses(self, others, quiet_ms):
         """True when frames are missing and nothing else is wrong, and every
-        missing frame came after at least quiet_ms without a frame."""
+        missing frame came after at least quiet_ms without a frame, or right
+        after such a frame that is missing too."""
         if self.silent or not self.missing or self.wrong or self.repeated:
             return False
         for c in range(1, self.plan.count):   # before frame 0 the bus is quiet
-            if c in self.received:
+            if c in self.received or c - 1 not in self.received:
                 continue
             pause = next(((o.received[c] - o.received[c - 1]) * 1000 for o in others
                           if c in o.received and c - 1 in o.received),
@@ -321,20 +326,50 @@ def bus_settings(plan):
     return bus + ["fd", "on" if plan.fd else "off", "listen-only", "on"]
 
 
-def judge(verdict, results, drops, known=KNOWN_FAULT):
+class BusErrors:
+    """Bus errors the generator reports during a run that asked for none."""
+
+    def __init__(self):
+        self.tec = self.busoff = 0
+
+    def add(self, line):
+        self.busoff += line.startswith("BUSOFF ")
+        m = re.search(r"C1 TEC=(\d+)", line)
+        if m:
+            self.tec = max(self.tec, int(m.group(1)))
+
+    def fault(self):
+        return self.busoff > 0 or self.tec >= TEC_FAULT
+
+    def __str__(self):
+        return f"transmit error counter up to {self.tec}, bus-off {self.busoff} times"
+
+
+def judge(verdict, results, drops, known=KNOWN_FAULT, bus=None):
     """PASS, FAIL or KNOWN for one scenario."""
+    bus_fault = bus is not None and bus.fault()
     bad = [c for c, r in results.items() if not r.ok or drops[c]]
-    if not verdict and not bad:
+    if not verdict and not bad and not bus_fault:
         return "PASS"
-    if not verdict and known and bad == [known["channel"]] and not drops[bad[0]]:
-        others = [r for c, r in results.items() if c != bad[0] and not r.silent]
-        if results[bad[0]].only_quiet_losses(others, known["quiet_ms"]):
-            return "KNOWN"
-    return "FAIL"
+    if verdict or not known or any(drops.values()):
+        return "FAIL"
+    if bus_fault:
+        # Every node suffers, so either channel may lose frames.
+        plan = next(iter(results.values())).plan
+        if plan.longest_pause() * 1000 < known["quiet_ms"]:
+            return "FAIL"
+    elif bad != [known["channel"]]:
+        return "FAIL"
+    for c in bad:
+        others = [r for k, r in results.items() if k != c and not r.silent]
+        if not results[c].only_quiet_losses(others, known["quiet_ms"]):
+            return "FAIL"
+    return "KNOWN"
 
 
 def run_scenario(s, gen, ifaces, ip):
-    """Returns (generator verdict or '', {channel: Result}, {channel: drops})."""
+    """Returns (generator verdict or '', {channel: Result}, {channel: drops},
+    BusErrors)."""
     plan = s.plan
     gen.command("stop")
     for ifname, _ in ifaces:
@@ -342,6 +377,9 @@ def run_scenario(s, gen, ifaces, ip):
     for c in s.commands:
         gen.command(c)
     gen.command("stop")   # a rate or gap command starts the traffic
+    # Up to 32 frames are still queued in the generator. They must be gone
+    # before the channels open.
+    time.sleep(0.05 + 32 * plan.frame_time())
 
     receivers = []
     try:
@@ -355,13 +393,18 @@ def run_scenario(s, gen, ifaces, ip):
         by_fd = {r.sock.fileno(): r for r in receivers}
         deadline = time.monotonic() + 2 * plan.duration() + 10
         done = ""
+        bus = BusErrors()
         while time.monotonic() < deadline:
             ready, _, _ = select.select([*by_fd, gen.fd], [], [], 0.2)
             for fd in ready:
                 if fd in by_fd:
                     by_fd[fd].read()
             if gen.fd in ready:
-                hits = [t for t in gen.lines() if t.startswith("GENDONE")]
+                lines = gen.lines()
+                if not plan.disturbed():
+                    for t in lines:
+                        bus.add(t)
+                hits = [t for t in lines if t.startswith("GENDONE")]
                 if hits and not done:
                     done = hits[0]
                     deadline = time.monotonic() + 0.5   # frames still in USB
@@ -377,7 +420,7 @@ def run_scenario(s, gen, ifaces, ip):
             verdict = "" if clean else done
         drops = {r.channel: r.new_drops() for r in receivers}
         return verdict, {r.channel: Result(plan, r.raw, r.channel in s.silent)
-                         for r in receivers}, drops
+                         for r in receivers}, drops, bus
     finally:
         for r in receivers:
             r.sock.close()
@@ -454,8 +497,9 @@ def main():
             if not ifaces:
                 log(f"SKIP {s.name}: not for --channels {a.channels}")
                 continue
-            verdict, results, drops = run_scenario(s, gen, ifaces, shlex.split(a.ip))
-            status = judge(verdict, results, drops, None if a.strict else KNOWN_FAULT)
+            verdict, results, drops, bus = run_scenario(s, gen, ifaces, shlex.split(a.ip))
+            status = judge(verdict, results, drops,
+                           None if a.strict else KNOWN_FAULT, bus)
             count[status] += 1
             cells = ", ".join(f"{CHANNEL[c]} {len(r.received)}/"
                               f"{'0 (wrong settings)' if r.silent else s.plan.count}"
@@ -465,6 +509,8 @@ def main():
                 log(f"     known fault: {KNOWN_FAULT['text']}")
             if verdict:
                 log(f"     generator or bus fault: {verdict}")
+            if bus.tec or bus.busoff:
+                log(f"     generator saw bus errors nobody asked for: {bus}")
             if s.plan.disturbed():
                 log(f"     {s.plan.disturbed()} frames destroyed on purpose and sent again")
             for c, r in results.items():

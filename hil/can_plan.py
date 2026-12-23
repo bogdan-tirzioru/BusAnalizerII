@@ -177,14 +177,21 @@ class Plan:
         fps = self.pace[1] * (STRESS_FPS / 100 if self.pace[0] == "stress" else 1)
         return 1 / fps
 
-    def duration(self):
-        """Rough run time in seconds, on the long side."""
+    def longest_pause(self):
+        """Longest planned quiet time in seconds between two frames."""
+        return self.pace[3] if self.pace[0] == "burst" else self.pause_before(1)
+
+    def frame_time(self):
+        """Longest frame of the plan in seconds, on the long side."""
         nominal = 60 / self.bitrate
         longest = LENGTHS[self.lens[1]] * 8 + 60
         if self.kind == "brs":
-            frame = nominal + 1.2 * longest / self.dbitrate
-        else:
-            frame = nominal + 1.2 * longest / self.bitrate
+            return nominal + 1.2 * longest / self.dbitrate
+        return nominal + 1.2 * longest / self.bitrate
+
+    def duration(self):
+        """Rough run time in seconds, on the long side."""
+        frame = self.frame_time()
         # Close hits drive the generator bus-off about every 35th time, and it
         # needs 0.1 s to come back.
         errors = self.disturbed() * (frame + (0.004 if self.disturb[0] < 9 else 0))

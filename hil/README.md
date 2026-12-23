@@ -149,11 +149,14 @@ Each scenario ends as:
 
 - `PASS`: every frame arrived, correct and in order.
 - `FAIL`: anything else. The build turns red.
-- `KNOWN`: the only thing wrong is the open J4 fault, single frames lost after
-  the bus was quiet for 10 ms or more, while J5 (if it runs) got them all. The
-  loss is printed like a failure and the build turns yellow (unstable), not
-  green. Set `KNOWN_FAULT` in `can_suite.py` to `None` once J4 is repaired;
-  `--strict` does the same for one run.
+- `KNOWN`: the only thing wrong is the open fault after a quiet bus. After 10 ms
+  or more without traffic J4 loses frames, and after longer pauses the generator
+  sees bus errors too and repeats frames. That is printed like a failure and the
+  build turns yellow (unstable), not green. Set `KNOWN_FAULT` in `can_suite.py`
+  to `None` once the fault is repaired; `--strict` does the same for one run.
+
+A scenario also fails when the generator goes bus-off or counts many bus errors
+that the scenario didn't ask for, even if the repeated frames all arrived.
 
 Not covered, because the hardware or firmware can't do it:
 

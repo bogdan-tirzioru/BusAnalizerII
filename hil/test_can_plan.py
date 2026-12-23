@@ -158,13 +158,35 @@ def test_known_fault():
     assert verdict(busy, {7}, 0.001, other=False) == "FAIL"
     burst = ["can fd 1m 5m", "burst 5 30ms", "count 100"]
     assert verdict(burst, {5, 10}, 0.03, other=False) == "KNOWN"
-    assert verdict(burst, {5, 11}, 0.03, other=False) == "FAIL"
+    assert verdict(burst, {5, 6, 7}, 0.03, other=False) == "KNOWN"
+    assert verdict(burst, {5, 12}, 0.03, other=False) == "FAIL"
 
     plan = make_plan(quiet)
     results = {0: can_suite.Result(plan, []), 1: can_suite.Result(plan, [])}
     assert can_suite.judge("", results, {0: 0, 1: 0}) == "FAIL"   # both channels
     assert can_suite.judge("", {0: results[0]}, {0: 5}) == "FAIL"  # Linux dropped
     assert can_suite.judge("GENDONE", {0: results[0]}, {0: 0}) == "FAIL"
+
+    # Bus errors seen by the generator, although every frame arrived.
+    def bus_verdict(commands, *lines, lost=()):
+        plan = make_plan(commands)
+        frames = [(i * 0.05, raw(plan.frame(i))) for i in range(plan.count)]
+        results = {0: can_suite.Result(plan, frames),
+                   1: can_suite.Result(plan, [f for i, f in enumerate(frames) if i not in lost])}
+        bus = can_suite.BusErrors()
+        for text in lines:
+            bus.add(text)
+        return can_suite.judge("", results, {0: 0, 1: 0}, bus=bus)
+
+    start = "TXQ=9 RX=9 ADDERR=0 free=0 rxFill=0 | C1 TEC=8 REC=0 EP=0 BO=0 LEC=7 | C2 TEC=99"
+    much = start.replace("TEC=8", "TEC=141")
+    off = "BUSOFF count=5 FDCAN1=1 FDCAN2=0, restarting"
+    slow = ["can fd 1m 5m", "gap 50ms", "count 50"]
+    assert bus_verdict(slow, start) == "PASS"
+    assert bus_verdict(slow, start, much) == "KNOWN"
+    assert bus_verdict(slow, off, lost={7}) == "KNOWN"
+    assert bus_verdict(busy, much) == "FAIL"
+    assert bus_verdict(busy, off) == "FAIL"
     print("the known J4 fault is told apart from other failures")
 
 
@@ -281,7 +303,7 @@ def test_run():
         s = can_suite.Scenario("t", "t")
         s.commands = ["can fd 1m 5m", f"gap {gap}", "count 50"]
         s.plan = make_plan(s.commands)
-        verdict, results, _ = can_suite.run_scenario(s, gen, ifaces, [])
+        verdict, results, _, _ = can_suite.run_scenario(s, gen, ifaces, [])
         assert verdict == "", verdict
         assert results[0].ok == j4_ok and results[1].ok
         assert j4_ok or results[0].missing == 49
@@ -289,7 +311,7 @@ def test_run():
     s.commands = ["can fd 1m 5m", "disturb 10", "count 50"]
     s.plan = make_plan(s.commands)
     for rig.disturbed, good in ((5, True), (4, False)):
-        verdict, _, _ = can_suite.run_scenario(s, gen, ifaces, [])
+        verdict, _, _, _ = can_suite.run_scenario(s, gen, ifaces, [])
         assert (verdict == "") == good
     print("a scenario runs end to end against a simulated rig")
 
