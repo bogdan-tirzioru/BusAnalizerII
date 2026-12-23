@@ -192,6 +192,12 @@ void Error_Handler(void);
 #ifndef BA2_HYPERRAM_DRIVE
 #define BA2_HYPERRAM_DRIVE       0
 #endif
+/* Delay of the HyperRAM's data strobe RWDS in steps of about 5.5 ns, 0 = none.
+ * It must land near the middle of a data bit: 38 ns at divider 20 (3 steps),
+ * 21 ns at divider 11 (2 steps). */
+#ifndef BA2_HYPERRAM_DQS_DELAY
+#define BA2_HYPERRAM_DQS_DELAY   3
+#endif
 /* HyperRAM clock = 264 MHz / this. 20 = 13.2 MHz, 11 = 24 MHz (CubeMX). */
 #ifndef BA2_HYPERRAM_CLOCK_DIVIDER
 #define BA2_HYPERRAM_CLOCK_DIVIDER 20

@@ -575,6 +575,12 @@ static void MX_OCTOSPI1_Init(void)
     Error_Handler();
   }
   /* USER CODE BEGIN OCTOSPI1_Init 2 */
+#if BA2_HYPERRAM_DQS_DELAY
+  /* The HyperRAM changes data and RWDS at the same moment. CubeMX selects the
+   * delay block that moves RWDS into the middle of the data, but does not
+   * set it up. */
+  (void)DelayBlock_Configure(DLYB_OCTOSPI1, BA2_HYPERRAM_DQS_DELAY, 127U);
+#endif
 #if BA2_HYPERRAM_CLOCK_DIVIDER != 11
   /* Refresh is in HyperRAM clocks: keep chip select below the RAM's 4 us. */
   MODIFY_REG(hospi1.Instance->DCR2, OCTOSPI_DCR2_PRESCALER,

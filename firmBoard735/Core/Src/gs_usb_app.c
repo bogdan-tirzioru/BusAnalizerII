@@ -283,9 +283,11 @@ void GS_USB_App_Task(void)
 {
   const CAN_SnifferFrame *frame;
   uint32_t now = HAL_GetTick();
+  /* Read once: the USB interrupt can change it at any moment. */
+  bool configured = GS_USB_App_IsConfigured();
 
 #if BA2_HYPERRAM_BUFFERS
-  if ((was_configured == 0U) && GS_USB_App_IsConfigured())
+  if ((was_configured == 0U) && configured)
   {
     /* Before its first request is applied: BA2 may be logging on its own. */
     CAN_Sniffer_StopAll();
@@ -295,7 +297,7 @@ void GS_USB_App_Task(void)
 
   GS_App_ProcessControl();
 
-  if (hUsbDeviceHS.dev_state != USBD_STATE_CONFIGURED)
+  if (!configured)
   {
     if (was_configured != 0U)
     {
