@@ -327,10 +327,32 @@ def ip_link(ip, ifname, *args):
         raise SetupError(f"{' '.join(cmd)}: {(r.stderr or r.stdout).strip()}")
 
 
+# Linux never samples later than asked. At 5 Mbit/s a bit has 16 clocks, so 0.8
+# gives 12/16 = 75 %, 0.813 the generator's 13/16. The other rates hit 80 %.
+DATA_SAMPLE_POINT = {5000000: "0.813"}
+
+
+def ranges(numbers):
+    """[1, 2, 3, 7] -> '1-3, 7', at most 8 parts."""
+    parts = []
+    for n in numbers:
+        if parts and n == parts[-1][1] + 1:
+            parts[-1][1] = n
+        else:
+            parts.append([n, n])
+    text = ", ".join(str(a) if a == b else f"{a}-{b}" for a, b in parts[:8])
+    return text + (", ..." if len(parts) > 8 else "")
+
+
 def bus_settings(plan):
-    bus = ["type", "can", "bitrate", str(plan.bitrate), "sample-point", "0.875"]
+    # The jump width is as long as the last part of the bit, as in the generator.
+    # Linux takes half of it. One clock is 12.5 ns at 1 Mbit/s and 500 kbit/s.
+    bus = ["type", "can", "bitrate", str(plan.bitrate), "sample-point", "0.875",
+           "sjw", "10" if plan.bitrate == 1000000 else "20"]
     if plan.fd:
-        bus += ["dbitrate", str(plan.dbitrate), "dsample-point", "0.8"]
+        bus += ["dsjw", "3" if plan.dbitrate == 5000000 else "4",
+                "dbitrate", str(plan.dbitrate), "dsample-point",
+                DATA_SAMPLE_POINT.get(plan.dbitrate, "0.8")]
     return bus + ["fd", "on" if plan.fd else "off", "listen-only", "on"]
 
 
@@ -536,6 +558,8 @@ def main():
                 if r.example:
                     log(f"     {CHANNEL[c]}: first wrong frame {r.example}")
                 if r.missing:
+                    log(f"     {CHANNEL[c]}: lost frames " + ranges(
+                        n for n in range(s.plan.count) if n not in r.received))
                     text = loss_spacing(s.plan, r, [o for k, o in results.items()
                                                    if k != c and not o.silent])
                     if text:

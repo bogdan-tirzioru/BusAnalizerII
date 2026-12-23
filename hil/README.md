@@ -130,7 +130,7 @@ and order. `HIL_CANGEN_CMDS` and `HIL_SECONDS` are not used.
 | Suite | What it covers | Time |
 | --- | --- | --- |
 | `smoke` | one short run of each kind of traffic | 1 min |
-| `full` | all suites below except `limits` and `soak` | 17 min |
+| `full` | all suites below except `error_moments`, `limits` and `soak` | 17 min |
 | `formats` | all lengths, frame types, 11 and 29-bit IDs, payload patterns at 1M/5M | 1 min |
 | `bitrates` | all 20 bit rate combinations at full load, longest frames | 2 min |
 | `bit_patterns` | payloads and IDs with many stuff bits or edges, 29-bit ID boundaries | 2 min |
@@ -142,7 +142,8 @@ and order. `HIL_CANGEN_CMDS` and `HIL_SECONDS` are not used.
 | `remote` | remote frames alone and mixed with data frames | 1 min |
 | `id_esi` | 11 and 29-bit IDs in turn, CAN FD frames marked error passive (ESI) | 1 min |
 | `bus_errors` | frames destroyed on purpose; BA2 must still deliver each frame exactly once | 1 min |
-| `limits` | short frames at the highest rate; may fail, shows where the limit is | 2 min |
+| `error_moments` | the same errors at other moments within a bit; mostly fails on Rev B #1 (HW-018), and one pass proves nothing | 2 min |
+| `limits` | short frames at the highest rate; fails with short FD frames at full load: BA2 passes about 14,850 frames/s per channel to the PC | 2 min |
 | `soak` | long runs, over a million frames | 13 min |
 
 Each scenario ends as:

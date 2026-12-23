@@ -12,7 +12,7 @@ USB product string), configures them as listen-only CAN FD receivers with
 
   socketcan_check.py [--wait 20] [--seconds 15] [--bitrate 1000000]
                      [--dbitrate 5000000] [--sample-point 0.875]
-                     [--dsample-point 0.8] [--channels 2] [--min-frames 1000]
+                     [--dsample-point 0.813] [--channels 2] [--min-frames 1000]
                      [--ip "sudo -n ip"] [--out result.txt]
 
 `ip link set` needs CAP_NET_ADMIN: on the rig the jenkins user runs it
@@ -64,7 +64,8 @@ def main():
     ap.add_argument("--bitrate", type=int, default=1000000)
     ap.add_argument("--dbitrate", type=int, default=5000000)
     ap.add_argument("--sample-point", default="0.875")
-    ap.add_argument("--dsample-point", default="0.8")
+    ap.add_argument("--dsample-point", default="0.813",
+                    help="Linux never samples later than this")
     ap.add_argument("--fd", default="on", choices=["on", "off"])
     ap.add_argument("--channels", type=int, default=2)
     ap.add_argument("--min-frames", type=int, default=1000)

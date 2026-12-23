@@ -117,6 +117,8 @@ def test_errors_on_purpose():
     plan = make_plan(["can fd 1m 5m", "disturb 10 5", "count 100"])
     assert plan.disturbed() == 5
     assert make_plan(["can fd 1m 5m", "disturb 10", "count 100"]).disturbed() == 10
+    assert make_plan(["can fd 1m 5m", "disturb 10", "disturb shift 200",
+                      "count 100"]).disturbed() == 10
 
     # A mark the generator set by itself is fine, a planned one must be there.
     frames = [(0.0, raw(plan.frame(n)._replace(esi=n > 50))) for n in range(100)]
@@ -223,6 +225,7 @@ def test_directives():
         s, = load("[x]\ncan fd 1m 5m\ncount 5\n@listen j5 can classic 500k\n@expect j5 none\n")
         assert s.silent == {1} and list(s.listen) == [1]
         assert can_suite.bus_settings(s.listen[1])[3] == "500000"
+        assert can_suite.ranges([0, 5, 6, 7, 9]) == "0, 5-7, 9"
         got = [(0.0, raw(s.plan.frame(0)))]
         assert can_suite.Result(s.plan, [], True).ok
         assert not can_suite.Result(s.plan, got, True).ok
