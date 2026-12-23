@@ -117,6 +117,8 @@ def test_errors_on_purpose():
     plan = make_plan(["can fd 1m 5m", "disturb 10 5", "count 100"])
     assert plan.disturbed() == 5
     assert make_plan(["can fd 1m 5m", "disturb 10", "count 100"]).disturbed() == 10
+    assert make_plan(["can fd 1m 5m", "disturb 10", "disturb shift 200",
+                      "count 100"]).disturbed() == 10
 
     # A mark the generator set by itself is fine, a planned one must be there.
     frames = [(0.0, raw(plan.frame(n)._replace(esi=n > 50))) for n in range(100)]

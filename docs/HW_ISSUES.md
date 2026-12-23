@@ -34,6 +34,7 @@ New issues get the next free ID and go under **To be reviewed** until confirmed.
 | HW-014 | Rev B | CAN2 transceiver | U2 must be a TJA1044 variant with VIO on pin 5; right part fitted on #1 | Review (pin audit) | Open (checked on #1) | Rev B build |
 | HW-016 | Rev B | CAN FD 5 Mbit/s | 0.1–0.3 % of CAN FD frames lost at 5 Mbit/s data rate on J4 and J5; not reproduced on 2026-12-22, cause not found | Hardware (HIL) | Open, to investigate | — |
 | HW-017 | Rev B | CAN2 ESD protection | C43 behind D3 disturbs the first frame after a pause on CAN FD with 4 and 5 Mbit/s | Hardware (HIL) | Open (C43 removed on #1) | Rev C |
+| HW-018 | Rev B | CAN receive after bus errors | Frames can be missed right after a bus error that comes at an unlucky moment | Hardware (HIL) | Open | To be decided |
 
 **Design options**
 
@@ -216,6 +217,7 @@ Issues found in design reviews and not yet confirmed. Review each one; move it t
   - [ ] Twisted-pair cabling instead of flat ribbon, away from power and USB cables.
   - [ ] Clock accuracy of both boards' 8 MHz crystals.
 - **Not reproduced (2026-12-22):** 10 of 10 SocketCAN runs of 30 s at 1M/5M and 100 % load lost 0 frames on J4 and J5 (Jenkins #82–#91). Cabling and firmware mode (gs_usb instead of CDC + HyperRAM capture) both changed since 2026-12-21, so the cause is still unproven.
+- **Seen again, rarely (2026-12-23):** J4 lost the first frame of a run in 1 of 293 starts at 1M/5M (J5 none), after 9 of 57 with the receive settings Linux picked by itself. `can_suite.py` now sets the sample point (81.25 %) and the jump width.
 - **Workaround:** none by default; since 2026-12-22 the default data rate is 5 Mbit/s again (it was 2 Mbit/s from 2026-12-21). If the loss returns, use 2 Mbit/s: `BA2_CAN_DATA_BITRATE` 2000000U in the CDC build, `ip link ... dbitrate 2000000` with gs_usb.
 - **Status:** Open, to investigate (Bogdan, 2026-12-21)
 
@@ -233,6 +235,22 @@ Issues found in design reviews and not yet confirmed. Review each one; move it t
   - [ ] Replace D3, C43 and R36 with a bidirectional, low-capacitance ESD protection part made for CAN FD, common pin directly on ground.
   - [ ] Same for D4, C45 and R37 on CAN1 (to GND2). No errors were seen there without C43.
 - **Status:** Open (C43 removed on #1, 2026-12-23)
+
+### HW-018 — Frames missed right after a bus error
+
+- **Board:** Rev B #1, J4 (FDCAN3) and J5 (FDCAN1)
+- **Found:** 2026-12-23 with the BA1 generator_CAN, which destroys chosen frames on purpose (`disturb`) and sends them again
+- **Source:** Hardware
+- **Symptom:** BA2 sometimes misses the repeated frame, and at full load up to about 50 frames in a row on J4. Frames that arrive are correct. It depends on when the error starts within a bit. At 1M/5M, frames were lost when it started 50 to 250 ns later than the generator's normal moment. The worst run lost 59 frames on J4, and the worst on J5 lost 16, each with 3,486 destroyed frames. At the normal moment and 300 to 500 ns later, nothing was lost after an error (Jenkins #131–#156).
+- **What the registers show (two bursts on J4):** the controller stays in receive state and collects 42 form errors in about 1 ms, where a destroyed frame normally costs 1. J5 collects such series of errors too.
+- **Likely cause (not proven):** BA2 only listens (bus monitoring mode), so it can't send an error frame. After the error it seems to lose its place, takes parts of the running frames for new errors, and recovers only at a gap. This may be a property of the MCU's CAN controller and not of the board.
+- **Not the cause (tested):** the generator's bit timing (old and new timing both lose frames at the bad moment).
+- **Effect:** a log from a faulty bus can have gaps. The other nodes don't notice, so the frame isn't sent again for BA2.
+- **To repeat it:** `HIL_CAN_SUITE=error_moments`, needs generator firmware with `disturb shift`.
+- **Still to check:**
+  - [ ] Whether a firmware setting or a restart of the channel after a series of errors helps.
+  - [ ] Whether it also happens in normal mode, with acknowledge.
+- **Status:** Open (Bogdan, 2026-12-23: log it, no fix for now)
 
 ## Design options
 

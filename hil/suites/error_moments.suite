@@ -1,0 +1,67 @@
+# Destroys frames at different moments within a bit. BA2 loses frames when the
+# error comes 50 to 250 ns later than normal (HW-018), so this suite fails on
+# Rev B #1 and is not part of 'full'.
+# Needs generator firmware with 'disturb shift'.
+
+[error 0 ns later, full load]
+can fd 1m 5m
+100
+disturb 50
+disturb shift 0
+count 14000
+
+[error 50 ns later, full load]
+can fd 1m 5m
+100
+disturb 50
+disturb shift 50
+count 14000
+
+[error 100 ns later, full load]
+can fd 1m 5m
+100
+disturb 50
+disturb shift 100
+count 14000
+
+[error 150 ns later, full load]
+can fd 1m 5m
+100
+disturb 50
+disturb shift 150
+count 14000
+
+[error 200 ns later, full load]
+can fd 1m 5m
+100
+disturb 50
+disturb shift 200
+count 14000
+
+[error 250 ns later, full load]
+can fd 1m 5m
+100
+disturb 50
+disturb shift 250
+count 14000
+
+[error 300 ns later, full load]
+can fd 1m 5m
+100
+disturb 50
+disturb shift 300
+count 14000
+
+[error 400 ns later, full load]
+can fd 1m 5m
+100
+disturb 50
+disturb shift 400
+count 14000
+
+[error 500 ns later, full load]
+can fd 1m 5m
+100
+disturb 50
+disturb shift 500
+count 14000

@@ -82,6 +82,9 @@ class Plan:
             self.esi = w[1]
         elif w == ["disturb", "off"]:
             self.disturb = (0, 0)
+        elif w[:2] == ["disturb", "shift"] and len(w) == 3:
+            if not 0 <= int(w[2]) <= 1000:    # ns, doesn't change the frames
+                raise ValueError("bad shift")
         elif w[0] == "disturb" and len(w) in (2, 3):
             self.disturb = (int(w[1]), int(w[2]) if len(w) == 3 else 0)
             if self.disturb[0] < 1 or (len(w) == 3 and self.disturb[1] < 1):
