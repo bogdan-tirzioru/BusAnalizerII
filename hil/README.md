@@ -155,6 +155,7 @@ Each scenario ends as:
   rates are affected. That is printed like a failure and the
   build turns yellow (unstable), not green. Set `KNOWN_FAULT` in `can_suite.py`
   to `None` once the fault is repaired; `--strict` does the same for one run.
+  A channel that receives nothing at all is always a `FAIL`.
 
 A scenario also fails when the generator goes bus-off or counts many bus errors
 that the scenario didn't ask for, even if the repeated frames all arrived.

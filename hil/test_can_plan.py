@@ -161,6 +161,9 @@ def test_known_fault():
     assert verdict(burst, {5, 6, 7}, 0.03, other=False) == "KNOWN"
     assert verdict(burst, {5, 12}, 0.03, other=False) == "FAIL"
 
+    # A channel that gets nothing is unplugged or dead.
+    assert verdict(quiet, set(range(100)), 0.02) == "FAIL"
+
     plan = make_plan(quiet)
     results = {0: can_suite.Result(plan, []), 1: can_suite.Result(plan, [])}
     assert can_suite.judge("", results, {0: 5, 1: 0}) == "FAIL"

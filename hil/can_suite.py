@@ -362,6 +362,8 @@ def judge(verdict, results, drops, known=KNOWN_FAULT, bus=None):
         return "PASS"
     if verdict or not known or any(drops.values()):
         return "FAIL"
+    if any(not results[c].received for c in bad):
+        return "FAIL"   # nothing at all: unplugged or dead, not the pause fault
     if bus_fault:
         plan = next(iter(results.values())).plan
         if plan.longest_pause() * 1000 < known["quiet_ms"]:
