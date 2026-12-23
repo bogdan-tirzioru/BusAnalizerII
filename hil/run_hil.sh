@@ -162,7 +162,8 @@ ready="$out/.capture-ready"
 rm -f "$ready"
 cap_args=(capture --port "$HIL_CONSOLE_PORT" --baud "$HIL_CONSOLE_BAUD"
           --seconds "$HIL_SECONDS" --out "$out/console.log" --ready-file "$ready")
-[[ -n "$stop_regex" ]] && cap_args+=(--stop-regex "$stop_regex")
+[[ -n "$stop_regex" ]] && cap_args+=(--stop-regex "$stop_regex"
+                                 --stop-after "BusAnalyzerII console ready")
 "${serial_tool[@]}" "${cap_args[@]}" &
 cap_pid=$!
 for _ in $(seq 50); do [[ -f "$ready" ]] && break; sleep 0.1; done

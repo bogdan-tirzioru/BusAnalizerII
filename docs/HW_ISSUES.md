@@ -218,6 +218,7 @@ Issues found in design reviews and not yet confirmed. Review each one; move it t
   - [ ] Clock accuracy of both boards' 8 MHz crystals.
 - **Not reproduced (2026-12-22):** 10 of 10 SocketCAN runs of 30 s at 1M/5M and 100 % load lost 0 frames on J4 and J5 (Jenkins #82–#91). Cabling and firmware mode (gs_usb instead of CDC + HyperRAM capture) both changed since 2026-12-21, so the cause is still unproven.
 - **Seen again, rarely (2026-12-23):** J4 lost the first frame of a run in 1 of 293 starts at 1M/5M (J5 none), after 9 of 57 with the receive settings Linux picked by itself. `can_suite.py` now sets the sample point (81.25 %) and the jump width.
+- **Seen again in the CDC build (2026-12-23):** CAN capture to HyperRAM at 1M/5M and 50 % load missed 243 and 230 of about 200,000 frames (Jenkins #168, #169), with J4 1,395 / 1,221 and J5 532 / 582 bus errors. The frames were already missing before the HyperRAM write. The gs_usb build of the same commit lost 0 of 207,000 per channel at 100 % load (#170). So the firmware mode matters. Suspect, not tested: the CDC build uses nominal prescaler 5 and jump width 2 (`can_sniffer.c`), SocketCAN prescaler 1 with finer time quanta.
 - **Workaround:** none by default; since 2026-12-22 the default data rate is 5 Mbit/s again (it was 2 Mbit/s from 2026-12-21). If the loss returns, use 2 Mbit/s: `BA2_CAN_DATA_BITRATE` 2000000U in the CDC build, `ip link ... dbitrate 2000000` with gs_usb.
 - **Status:** Open, to investigate (Bogdan, 2026-12-21)
 

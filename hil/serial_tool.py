@@ -4,12 +4,14 @@
 Standard library only (termios), so the Jenkins host needs no pyserial.
 
   serial_tool.py capture --port /dev/hil-ba2-console --seconds 30 \
-      --out console.log [--ready-file f] [--stop-regex RE]
+      --out console.log [--ready-file f] [--stop-regex RE [--stop-after RE]]
   serial_tool.py send --port /dev/hil-cangen --line "can fd 1m 5m" \
       [--line 100] [--reply-seconds 1] [--out cangen.log]
 
 capture: opens the port, touches --ready-file once it is listening, then
 records everything for --seconds (or until --stop-regex matches a line).
+--stop-regex counts only after a line that matches --stop-after, so a line of
+the old firmware, printed before the board is flashed, does not end the run.
 Each line is written with a time offset from the start of the capture.
 
 send: types each --line slowly (the CAN generator polls its UART RX one
@@ -100,7 +102,7 @@ class LineLog:
         self.raw.close()
 
 
-def read_for(fd, log, seconds, stop_re=None):
+def read_for(fd, log, seconds, stop_re=None, after_re=None):
     deadline = time.monotonic() + seconds
     while True:
         left = deadline - time.monotonic()
@@ -116,6 +118,10 @@ def read_for(fd, log, seconds, stop_re=None):
         if not data:
             continue
         for line in log.feed(data):
+            if after_re:
+                if after_re.search(line):
+                    after_re = None
+                continue
             if stop_re and stop_re.search(line):
                 return True
 
@@ -124,11 +130,12 @@ def cmd_capture(args):
     fd = open_port(args.port, args.baud)
     log = LineLog(args.out, args.echo)
     stop_re = re.compile(args.stop_regex) if args.stop_regex else None
+    after_re = re.compile(args.stop_after) if args.stop_after else None
     if args.ready_file:
         with open(args.ready_file, "w") as f:
             f.write(str(os.getpid()))
     try:
-        stopped = read_for(fd, log, args.seconds, stop_re)
+        stopped = read_for(fd, log, args.seconds, stop_re, after_re)
         if stopped:
             # keep a little of what follows the stop line
             read_for(fd, log, 0.5)
@@ -171,6 +178,7 @@ def main():
     c.add_argument("--out", required=True)
     c.add_argument("--ready-file")
     c.add_argument("--stop-regex")
+    c.add_argument("--stop-after")
     c.add_argument("--echo", action="store_true")
     c.set_defaults(func=cmd_capture)
 
