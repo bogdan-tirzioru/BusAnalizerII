@@ -147,7 +147,7 @@ def main():
                 dev.force()
             status = dev.wait_done(10)
             start = time.monotonic()
-            raw = dev.read(status["records"])
+            raw = dev.read(status["records"], gen.lines)
             seconds = time.monotonic() - start
             faults, text = check(raw, status, want)
             gen.command("stop")

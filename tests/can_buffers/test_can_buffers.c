@@ -197,14 +197,14 @@ static void TestTrigger(void)
   Reset(); CAN_Buffers_RequestArm(&c);
   for (i = 0U; i < 120000U; i++) { Traffic(); UsbTake(3U); Step(); }
   CAN_Buffers_GetStatus(&s); CHECK(s.trigger_state == CAN_TRIGGER_ARMED);
-  CHECK(!CAN_Buffers_RequestRead(0U, 4032U));
+  CHECK(!CAN_Buffers_RequestRead(0U));
   trigger_counter = next_counter; PushFrame(0x7A5U);
   for (i = 0U; i < 12000U; i++) { Traffic(); UsbTake(3U); Step(); }
   CAN_Buffers_GetStatus(&s); CHECK(s.trigger_state == CAN_TRIGGER_DONE);
   CHECK(s.trigger_records == CAN_BUFFERS_TRIGGER_RECORDS);
   for (uint32_t n = 0U; n < s.trigger_records; )
   {
-    answer_size = 0U; CHECK(CAN_Buffers_RequestRead(n, 4096U));
+    answer_size = 0U; CHECK(CAN_Buffers_RequestRead(n));
     for (i = 0U; (i < 100U) && (answer_size == 0U); i++) { Step(); }
     CHECK(answer_size >= 72U);
     for (uint32_t o = 0U; o < answer_size; o += 72U, n++)
@@ -217,7 +217,7 @@ static void TestTrigger(void)
       CHECK(Counter(&f) == first + frames); frames++;
     }
   }
-  CHECK(!CAN_Buffers_RequestRead(s.trigger_records, 4096U));
+  CHECK(!CAN_Buffers_RequestRead(s.trigger_records));
   CHECK(first + frames - trigger_counter > 13900U);
   CHECK(first + frames - trigger_counter < 14500U);
   Settle(); CHECK(usb_missing == 0U);

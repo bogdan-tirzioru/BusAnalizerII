@@ -180,10 +180,15 @@ void Error_Handler(void);
  * Slew rate of the HyperRAM pins, 0 (slow) to 3 (fastest, CubeMX setting).
  * Fast edges disturb CAN reception on Rev B #1 (HW-016): only 0 lost no
  * frames at 1M/5M. The clock is slower with it, because the MCU's slow pins
- * are only specified up to about 13 MHz (DS13312 table 57).
+ * are only specified up to 12 to 16 MHz (DS13312 table 57).
  */
 #ifndef BA2_HYPERRAM_PIN_SPEED
 #define BA2_HYPERRAM_PIN_SPEED   0
+#endif
+/* Output drivers of the HyperRAM chip, CR0 bits 14:12: 1 = 115 ohm, the
+ * weakest, against the same disturbance when it is read; 0 = chip default. */
+#ifndef BA2_HYPERRAM_DRIVE
+#define BA2_HYPERRAM_DRIVE       1
 #endif
 /* HyperRAM clock = 264 MHz / this. 20 = 13.2 MHz, 11 = 24 MHz (CubeMX). */
 #ifndef BA2_HYPERRAM_CLOCK_DIVIDER

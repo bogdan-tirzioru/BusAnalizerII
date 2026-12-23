@@ -133,7 +133,7 @@ void CAN_Buffers_RequestDisarm(void);
 /* Up to CAN_BUFFERS_READ_RECORDS records from index on. The answer goes out
  * through GS_USB_App_SendRecords() once it has been read. */
 #define CAN_BUFFERS_READ_RECORDS     56U
-bool CAN_Buffers_RequestRead(uint32_t index, uint32_t bytes);
+bool CAN_Buffers_RequestRead(uint32_t index);
 void CAN_Buffers_CancelRead(void);
 void CAN_Buffers_GetStatus(CAN_BuffersStatus *status);
 

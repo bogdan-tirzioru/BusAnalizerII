@@ -113,7 +113,6 @@ static struct
   volatile bool read;
   CAN_TriggerConfig config;
   uint32_t read_index;
-  uint32_t read_records;
 } request;
 
 static CAN_SnifferFrame stage[STAGE_COUNT][STAGE_RECORDS] DTCM_SCRATCH;
@@ -251,16 +250,15 @@ void CAN_Buffers_RequestDisarm(void)
   request.disarm = true;
 }
 
-bool CAN_Buffers_RequestRead(uint32_t index, uint32_t bytes)
+bool CAN_Buffers_RequestRead(uint32_t index)
 {
   if ((trigger.state != CAN_TRIGGER_DONE) || request.arm ||
-      (index >= Trigger_Records()) || (bytes < RECORD_BYTES))
+      (index >= Trigger_Records()))
   {
     return false;
   }
 
   request.read_index = index;
-  request.read_records = Min(bytes / RECORD_BYTES, CAN_BUFFERS_READ_RECORDS);
   __DMB();
   request.read = true;
   return true;
@@ -542,7 +540,7 @@ static bool StartRead(void)
   }
   offset = ((trigger.total - Trigger_Records()) + request.read_index) %
            CAN_BUFFERS_TRIGGER_RECORDS;
-  op.size = Min(Min(request.read_records,
+  op.size = Min(Min(CAN_BUFFERS_READ_RECORDS,
                     Trigger_Records() - request.read_index),
                 CAN_BUFFERS_TRIGGER_RECORDS - offset);
   op.type = OP_READ;

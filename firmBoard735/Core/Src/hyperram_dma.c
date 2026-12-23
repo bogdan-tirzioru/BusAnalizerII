@@ -5,6 +5,10 @@
 
 #define DMA_TIMEOUT_MS      20U
 
+#define DIE_BYTES           0x00800000U
+#define DIES                (BA2_HYPERRAM_SIZE_BYTES / DIE_BYTES)
+#define CR0_ADDRESS         0x00001000U  /* byte address in each die */
+
 #define TEST_CHUNK_BYTES    4096U
 #define TEST_CHUNKS         256U
 
@@ -50,6 +54,58 @@ void HAL_OSPI_ErrorCallback(OSPI_HandleTypeDef *hospi)
   errors++;
   last_ok = false;
   busy = false;
+}
+
+static HAL_StatusTypeDef HyperRAM_Cr0(uint32_t die, uint16_t *value, bool write)
+{
+  OSPI_HyperbusCmdTypeDef cmd = {0};
+  HAL_StatusTypeDef status;
+
+  cmd.AddressSpace = HAL_OSPI_REGISTER_ADDRESS_SPACE;
+  cmd.AddressSize = HAL_OSPI_ADDRESS_32_BITS;
+  cmd.Address = (die * DIE_BYTES) + CR0_ADDRESS;
+  cmd.DQSMode = HAL_OSPI_DQS_ENABLE;
+  cmd.NbData = sizeof(*value);
+
+  if (write)
+  {
+    /* Register writes have no latency, unlike memory writes. */
+    SET_BIT(hospi1.Instance->HLCR, OCTOSPI_HLCR_WZL);
+  }
+  status = HAL_OSPI_HyperbusCmd(&hospi1, &cmd, DMA_TIMEOUT_MS);
+  if (status == HAL_OK)
+  {
+    status = write ? HAL_OSPI_Transmit(&hospi1, (uint8_t *)value, DMA_TIMEOUT_MS)
+                   : HAL_OSPI_Receive(&hospi1, (uint8_t *)value, DMA_TIMEOUT_MS);
+  }
+  if (write)
+  {
+    CLEAR_BIT(hospi1.Instance->HLCR, OCTOSPI_HLCR_WZL);
+  }
+  return status;
+}
+
+void HyperRAM_SetDrive(uint32_t drive)
+{
+  for (uint32_t die = 0U; die < DIES; die++)
+  {
+    uint16_t before = 0U;
+    uint16_t wanted;
+    uint16_t after = 0U;
+    bool ok = (HyperRAM_Cr0(die, &before, false) == HAL_OK);
+
+    wanted = (uint16_t)((before & 0x8FFFU) | ((drive & 7U) << 12));
+    /* Bit 15 is 0 only in deep power down, so 0 there means a failed read. */
+    ok = ok && ((before & 0x8000U) != 0U);
+    if (ok && (wanted != before))
+    {
+      ok = (HyperRAM_Cr0(die, &wanted, true) == HAL_OK);
+    }
+    ok = ok && (HyperRAM_Cr0(die, &after, false) == HAL_OK) &&
+         (after == wanted);
+    Console_Printf("HYPERRAM DRIVE: die %lu CR0 0x%04X -> 0x%04X %s\r\n",
+                   (unsigned long)die, before, after, ok ? "ok" : "FAIL");
+  }
 }
 
 void HyperRAM_DMA_Init(void)

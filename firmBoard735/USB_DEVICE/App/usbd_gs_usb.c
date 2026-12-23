@@ -30,6 +30,7 @@ typedef struct
   uint32_t tx_pending_length;
   volatile uint8_t tx_busy;
   volatile uint8_t tx_pending;
+  volatile uint8_t records_busy;
   uint8_t pending_request;
   uint8_t pending_channel;
   uint8_t pending_valid;
@@ -84,10 +85,26 @@ USBD_ClassTypeDef USBD_GS_USB =
 #endif
 };
 
-__ALIGN_BEGIN static uint8_t USBD_GS_USB_FSCfgDesc[32] __ALIGN_END =
+/* A second interface with one bulk endpoint carries the trigger recording. The
+ * Linux gs_usb driver takes interface 0 only, so ba2_capture.py can use it. */
+#if BA2_HYPERRAM_BUFFERS
+#define GS_USB_CFG_DESC_SIZE    48U
+#define GS_USB_INTERFACES       2U
+#define GS_USB_RECORDS_DESC(max_packet) , \
+  0x09U, USB_DESC_TYPE_INTERFACE, 0x01U, 0x00U, \
+  0x01U, 0xFFU, 0x00U, 0x00U, 0x00U, \
+  0x07U, USB_DESC_TYPE_ENDPOINT, GS_USB_RECORDS_EP, 0x02U, \
+  LOBYTE(max_packet), HIBYTE(max_packet), 0x00U
+#else
+#define GS_USB_CFG_DESC_SIZE    32U
+#define GS_USB_INTERFACES       1U
+#define GS_USB_RECORDS_DESC(max_packet)
+#endif
+
+__ALIGN_BEGIN static uint8_t USBD_GS_USB_FSCfgDesc[GS_USB_CFG_DESC_SIZE] __ALIGN_END =
 {
-  0x09U, USB_DESC_TYPE_CONFIGURATION, 0x20U, 0x00U,
-  0x01U, 0x01U, 0x00U, 0x80U, 0x32U,
+  0x09U, USB_DESC_TYPE_CONFIGURATION, GS_USB_CFG_DESC_SIZE, 0x00U,
+  GS_USB_INTERFACES, 0x01U, 0x00U, 0x80U, 0x32U,
 
   0x09U, USB_DESC_TYPE_INTERFACE, 0x00U, 0x00U,
   0x02U, 0xFFU, 0x00U, 0x00U, 0x00U,
@@ -97,12 +114,13 @@ __ALIGN_BEGIN static uint8_t USBD_GS_USB_FSCfgDesc[32] __ALIGN_END =
 
   0x07U, USB_DESC_TYPE_ENDPOINT, GS_USB_IN_EP, 0x02U,
   LOBYTE(GS_USB_FS_MAX_PACKET_SIZE), HIBYTE(GS_USB_FS_MAX_PACKET_SIZE), 0x00U
+  GS_USB_RECORDS_DESC(GS_USB_FS_MAX_PACKET_SIZE)
 };
 
-__ALIGN_BEGIN static uint8_t USBD_GS_USB_HSCfgDesc[32] __ALIGN_END =
+__ALIGN_BEGIN static uint8_t USBD_GS_USB_HSCfgDesc[GS_USB_CFG_DESC_SIZE] __ALIGN_END =
 {
-  0x09U, USB_DESC_TYPE_CONFIGURATION, 0x20U, 0x00U,
-  0x01U, 0x01U, 0x00U, 0x80U, 0x32U,
+  0x09U, USB_DESC_TYPE_CONFIGURATION, GS_USB_CFG_DESC_SIZE, 0x00U,
+  GS_USB_INTERFACES, 0x01U, 0x00U, 0x80U, 0x32U,
 
   0x09U, USB_DESC_TYPE_INTERFACE, 0x00U, 0x00U,
   0x02U, 0xFFU, 0x00U, 0x00U, 0x00U,
@@ -112,6 +130,7 @@ __ALIGN_BEGIN static uint8_t USBD_GS_USB_HSCfgDesc[32] __ALIGN_END =
 
   0x07U, USB_DESC_TYPE_ENDPOINT, GS_USB_IN_EP, 0x02U,
   LOBYTE(GS_USB_HS_MAX_PACKET_SIZE), HIBYTE(GS_USB_HS_MAX_PACKET_SIZE), 0x00U
+  GS_USB_RECORDS_DESC(GS_USB_HS_MAX_PACKET_SIZE)
 };
 
 __ALIGN_BEGIN static uint8_t USBD_GS_USB_DeviceQualifierDesc[USB_LEN_DEV_QUALIFIER_DESC] __ALIGN_END =
@@ -147,6 +166,11 @@ static uint8_t USBD_GS_USB_Init(USBD_HandleTypeDef *pdev, uint8_t cfgidx)
   pdev->ep_out[GS_USB_OUT_EP & 0x0FU].maxpacket = max_packet;
   (void)USBD_LL_PrepareReceive(pdev, GS_USB_OUT_EP,
                                gs_rx_buffer, sizeof(gs_rx_buffer));
+#if BA2_HYPERRAM_BUFFERS
+  (void)USBD_LL_OpenEP(pdev, GS_USB_RECORDS_EP, USBD_EP_TYPE_BULK, max_packet);
+  pdev->ep_in[GS_USB_RECORDS_EP & 0x0FU].is_used = 1U;
+  pdev->ep_in[GS_USB_RECORDS_EP & 0x0FU].maxpacket = max_packet;
+#endif
   return (uint8_t)USBD_OK;
 }
 
@@ -159,6 +183,11 @@ static uint8_t USBD_GS_USB_DeInit(USBD_HandleTypeDef *pdev, uint8_t cfgidx)
   pdev->ep_in[GS_USB_IN_EP & 0x0FU].is_used = 0U;
   (void)USBD_LL_CloseEP(pdev, GS_USB_OUT_EP);
   pdev->ep_out[GS_USB_OUT_EP & 0x0FU].is_used = 0U;
+#if BA2_HYPERRAM_BUFFERS
+  CAN_Buffers_CancelRead();
+  (void)USBD_LL_CloseEP(pdev, GS_USB_RECORDS_EP);
+  pdev->ep_in[GS_USB_RECORDS_EP & 0x0FU].is_used = 0U;
+#endif
 
   (void)USBD_memset(&gs_handle, 0, sizeof(gs_handle));
   pdev->pClassDataCmsit[pdev->classId] = NULL;
@@ -229,6 +258,14 @@ static uint8_t GS_USB_Ba2Setup(USBD_HandleTypeDef *pdev,
 
   /* A new request ends one the PC has given up. */
   CAN_Buffers_CancelRead();
+  if (gs_handle.records_busy != 0U)
+  {
+    (void)USBD_LL_CloseEP(pdev, GS_USB_RECORDS_EP);
+    (void)USBD_LL_FlushEP(pdev, GS_USB_RECORDS_EP);
+    (void)USBD_LL_OpenEP(pdev, GS_USB_RECORDS_EP, USBD_EP_TYPE_BULK,
+                         USBD_GS_USB_MaxPacket(pdev));
+    gs_handle.records_busy = 0U;
+  }
 
   if (in && (req->bRequest == GS_USB_BA2_STATUS))
   {
@@ -240,12 +277,11 @@ static uint8_t GS_USB_Ba2Setup(USBD_HandleTypeDef *pdev,
         pdev, gs_ctrl_buffer,
         (req->wLength < sizeof(status)) ? req->wLength : sizeof(status));
   }
-  if (in && (req->bRequest == GS_USB_BA2_READ) &&
-      CAN_Buffers_RequestRead(req->wValue | ((uint32_t)req->wIndex << 16),
-                              req->wLength))
+  if (!in && (req->bRequest == GS_USB_BA2_READ) && (req->wLength == 0U) &&
+      CAN_Buffers_RequestRead(req->wValue | ((uint32_t)req->wIndex << 16)))
   {
-    /* The PC waits until GS_USB_App_SendRecords() has the data. */
-    return (uint8_t)USBD_OK;
+    /* The records follow on GS_USB_RECORDS_EP, see USBD_GS_USB_SendRecords().*/
+    return (uint8_t)USBD_CtlSendStatus(pdev);
   }
   if (!in && (req->bRequest == GS_USB_BA2_ARM) &&
       (req->wLength == sizeof(CAN_TriggerConfig)))
@@ -405,6 +441,11 @@ static uint8_t USBD_GS_USB_DataIn(USBD_HandleTypeDef *pdev, uint8_t epnum)
   uint8_t *next_buffer;
   uint32_t next_length;
 
+  if ((epnum & 0x0FU) == (GS_USB_RECORDS_EP & 0x0FU))
+  {
+    gs_handle.records_busy = 0U;
+    return (uint8_t)USBD_OK;
+  }
   if ((epnum & 0x0FU) != (GS_USB_IN_EP & 0x0FU))
   {
     return (uint8_t)USBD_FAIL;
@@ -543,6 +584,19 @@ uint8_t USBD_GS_USB_Transmit(USBD_HandleTypeDef *pdev,
     GS_USB_Stats_RecordTransferStarted();
   }
   return (uint8_t)status;
+}
+
+uint8_t USBD_GS_USB_SendRecords(USBD_HandleTypeDef *pdev,
+                                uint8_t *buffer,
+                                uint32_t length)
+{
+  if ((pdev->dev_state != USBD_STATE_CONFIGURED) ||
+      (pdev->pClassData != &gs_handle) || (gs_handle.records_busy != 0U))
+  {
+    return (uint8_t)USBD_FAIL;
+  }
+  gs_handle.records_busy = 1U;
+  return (uint8_t)USBD_LL_Transmit(pdev, GS_USB_RECORDS_EP, buffer, length);
 }
 
 uint8_t USBD_GS_USB_TxSlotsAvailable(USBD_HandleTypeDef *pdev)

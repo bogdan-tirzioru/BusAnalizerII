@@ -10,6 +10,10 @@
  * Main loop only; the data must stay untouched until HyperRAM_DMA_Busy() is
  * false.
  */
+/* Sets the output drivers of the HyperRAM chip (CR0 bits 14:12, both dies).
+ * The chip keeps them until its power goes off. */
+void HyperRAM_SetDrive(uint32_t drive);
+
 void HyperRAM_DMA_Init(void);
 bool HyperRAM_DMA_Write(uint32_t address, const void *data, uint32_t size);
 bool HyperRAM_DMA_Read(uint32_t address, void *data, uint32_t size);

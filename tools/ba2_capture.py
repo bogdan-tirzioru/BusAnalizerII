@@ -35,6 +35,7 @@ PRODUCT = "BusAnalyzerII gs_usb"
 RECORD = 72
 STATUS, ARM, FORCE, READ, DISARM = 0x60, 0x61, 0x62, 0x63, 0x64
 READ_BYTES = 56 * RECORD
+RECORDS_INTERFACE, RECORDS_EP = 1, 0x82
 STATES = ("off", "armed", "triggered", "done")
 CAUSES = {0: "forced", 1: "bus error", 2: "ID"}
 SD_STATES = ("idle", "no card", "ready", "logging", "error")
@@ -55,8 +56,16 @@ class ControlTransfer(ctypes.Structure):
                 ("data", ctypes.c_void_p)]
 
 
+class BulkTransfer(ctypes.Structure):
+    _fields_ = [("endpoint", ctypes.c_uint), ("length", ctypes.c_uint),
+                ("timeout", ctypes.c_uint), ("data", ctypes.c_void_p)]
+
+
 # _IOWR('U', 0, struct usbdevfs_ctrltransfer)
 USBDEVFS_CONTROL = (3 << 30) | (ctypes.sizeof(ControlTransfer) << 16) | (ord("U") << 8)
+# _IOWR('U', 2, struct usbdevfs_bulktransfer), _IOR('U', 15, unsigned int)
+USBDEVFS_BULK = (3 << 30) | (ctypes.sizeof(BulkTransfer) << 16) | (ord("U") << 8) | 2
+USBDEVFS_CLAIMINTERFACE = (2 << 30) | (4 << 16) | (ord("U") << 8) | 15
 
 
 class Device:
@@ -123,14 +132,24 @@ class Device:
                 raise Ba2Error(f"no finished recording, trigger is {STATES[s['state']]}")
             time.sleep(0.1)
 
-    def read(self, records):
+    def read(self, records, meanwhile=None):
+        """All records of a finished recording; calls meanwhile() now and then."""
+        fcntl.ioctl(self.fd, USBDEVFS_CLAIMINTERFACE,
+                    struct.pack("I", RECORDS_INTERFACE))
+        buf = ctypes.create_string_buffer(READ_BYTES)
+        bulk = BulkTransfer(RECORDS_EP, READ_BYTES, 2000,
+                            ctypes.cast(buf, ctypes.c_void_p))
         out = bytearray()
         while len(out) < records * RECORD:
             n = len(out) // RECORD
-            part = self.control(True, READ, n & 0xFFFF, n >> 16, length=READ_BYTES)
+            self.control(False, READ, n & 0xFFFF, n >> 16)
+            size = fcntl.ioctl(self.fd, USBDEVFS_BULK, bulk)
+            part = buf.raw[:size]
             if not part or len(part) % RECORD:
                 raise Ba2Error(f"short answer ({len(part)} bytes) at record {n}")
             out += part
+            if meanwhile:
+                meanwhile()
         return bytes(out)
 
 

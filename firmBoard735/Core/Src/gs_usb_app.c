@@ -12,7 +12,6 @@
 #include "gs_usb_stats.h"
 #include "usb_device.h"
 #include "usbd_gs_usb.h"
-#include "usbd_ioreq.h"
 
 #include <string.h>
 
@@ -223,7 +222,7 @@ void GS_USB_App_SendRecords(uint8_t *data, uint32_t bytes)
   uint32_t primask = __get_PRIMASK();
 
   __disable_irq();
-  (void)USBD_CtlSendData(&hUsbDeviceHS, data, bytes);
+  (void)USBD_GS_USB_SendRecords(&hUsbDeviceHS, data, bytes);
   if (primask == 0U)
   {
     __enable_irq();

@@ -173,6 +173,7 @@ int main(void)
 #endif
 
 #if BA2_ENABLE_HYPERRAM
+  HyperRAM_SetDrive(BA2_HYPERRAM_DRIVE);
   HyperRAM_Test_Memory();
 
   HyperRAM_Test_ConfigRegisters();
