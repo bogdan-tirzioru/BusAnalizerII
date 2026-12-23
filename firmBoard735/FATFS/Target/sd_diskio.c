@@ -111,6 +111,17 @@ const Diskio_drvTypeDef  SD_Driver =
 
 /* USER CODE BEGIN beforeFunctionSection */
 /* can be used to modify / undefine following code or add new code */
+#include "can_buffers.h"
+#if BA2_HYPERRAM_BUFFERS
+/* The loops below wait for the card, up to hundreds of milliseconds. They all
+ * look at the time in every pass, so CAN and USB are served from there. */
+static uint32_t SD_WaitTick(void)
+{
+  CAN_Buffers_PollAll();
+  return HAL_GetTick();
+}
+#define HAL_GetTick() SD_WaitTick()
+#endif
 /* USER CODE END beforeFunctionSection */
 
 /* Private functions ---------------------------------------------------------*/

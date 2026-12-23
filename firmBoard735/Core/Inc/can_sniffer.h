@@ -4,6 +4,8 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+#include "can_buffers.h"
+
 #define CAN_SNIFFER_CHANNEL_1 1U
 #define CAN_SNIFFER_CHANNEL_2 2U
 #define CAN_SNIFFER_CHANNEL_COUNT 2U
@@ -52,5 +54,17 @@ bool CAN_Sniffer_SetDataBitTimingChannel(uint8_t channel,
 bool CAN_Sniffer_StartChannelListenOnly(uint8_t channel, bool can_fd);
 void CAN_Sniffer_StopChannel(uint8_t channel);
 void CAN_Sniffer_StopAll(void);
+/* Starts all channels with the BA2_CAN_*_BITRATE bit rates (no PC). */
+bool CAN_Sniffer_StartDefault(void);
+
+/* Microseconds since power-up. TIM3 counts them and gives every received
+ * frame its 16-bit time stamp in hardware. */
+uint64_t CAN_Sniffer_GetTimeUs(void);
+
+/* Event records in the capture queue, see can_buffers.h. */
+void CAN_Sniffer_FillEvent(CAN_EventRecord *event, uint32_t type,
+                           uint8_t channel_flag);
+bool CAN_Sniffer_PushEvent(uint32_t type, uint8_t channel_flag,
+                           uint32_t psr, uint32_t ecr, uint32_t count);
 
 #endif

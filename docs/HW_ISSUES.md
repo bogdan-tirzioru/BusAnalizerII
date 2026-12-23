@@ -32,7 +32,7 @@ New issues get the next free ID and go under **To be reviewed** until confirmed.
 | HW-012 | Rev B | USB VBUS sense | USB3300 VBUS sense taken from shared +5V; FS port has no VBUS sense | Review (pin audit) | Open | Rev C |
 | HW-013 | Rev B | USB3300 power | VDDA1.8 (IC2 pin 29) missing 0.1 µF in parallel with 4.7 µF | Review (pin audit) | Open | Rev C |
 | HW-014 | Rev B | CAN2 transceiver | U2 must be a TJA1044 variant with VIO on pin 5; right part fitted on #1 | Review (pin audit) | Open (checked on #1) | Rev B build |
-| HW-016 | Rev B | CAN FD 5 Mbit/s | 0.1–0.3 % of CAN FD frames lost at 5 Mbit/s data rate on J4 and J5; not reproduced on 2026-12-22, cause not found | Hardware (HIL) | Open, to investigate | — |
+| HW-016 | Rev B | CAN FD 5 Mbit/s | HyperRAM signals disturb CAN reception: 0.1–4 % of CAN FD frames lost at 5 Mbit/s with fast HyperRAM pins | Hardware (HIL) | Open (firmware workaround) | Rev C |
 | HW-017 | Rev B | CAN2 ESD protection | C43 behind D3 disturbs the first frame after a pause on CAN FD with 4 and 5 Mbit/s | Hardware (HIL) | Open (C43 removed on #1) | Rev C |
 | HW-018 | Rev B | CAN receive after bus errors | Frames can be missed right after a bus error that comes at an unlucky moment | Hardware (HIL) | Open | To be decided |
 
@@ -218,8 +218,26 @@ Issues found in design reviews and not yet confirmed. Review each one; move it t
   - [ ] Clock accuracy of both boards' 8 MHz crystals.
 - **Not reproduced (2026-12-22):** 10 of 10 SocketCAN runs of 30 s at 1M/5M and 100 % load lost 0 frames on J4 and J5 (Jenkins #82–#91). Cabling and firmware mode (gs_usb instead of CDC + HyperRAM capture) both changed since 2026-12-21, so the cause is still unproven.
 - **Seen again, rarely (2026-12-23):** J4 lost the first frame of a run in 1 of 293 starts at 1M/5M (J5 none), after 9 of 57 with the receive settings Linux picked by itself. `can_suite.py` now sets the sample point (81.25 %) and the jump width.
-- **Workaround:** none by default; since 2026-12-22 the default data rate is 5 Mbit/s again (it was 2 Mbit/s from 2026-12-21). If the loss returns, use 2 Mbit/s: `BA2_CAN_DATA_BITRATE` 2000000U in the CDC build, `ip link ... dbitrate 2000000` with gs_usb.
-- **Status:** Open, to investigate (Bogdan, 2026-12-21)
+- **Seen again in the CDC build (2026-12-23):** CAN capture to HyperRAM at 1M/5M and 50 % load missed 243 and 230 of about 200,000 frames (Jenkins #168, #169), with J4 1,395 / 1,221 and J5 532 / 582 bus errors. The frames were already missing before the HyperRAM write. The gs_usb build of the same commit lost 0 of 207,000 per channel at 100 % load (#170). So the firmware mode matters. Suspect, not tested: the CDC build uses nominal prescaler 5 and jump width 2 (`can_sniffer.c`), SocketCAN prescaler 1 with finer time quanta.
+- **Cause (2026-12-23):** fast signal edges on the HyperRAM lines (IC3). At 1M/5M and 100 % load, with the HyperRAM written all the time, only the slew rate of the MCU pins was changed:
+
+  | MCU pin speed | J4 missing of 103,493 | J5 missing | Bus errors J4 / J5 | Jenkins |
+  | --- | --- | --- | --- | --- |
+  | no HyperRAM writes | 0 | 0 | 0 / 0 | #173 |
+  | 3 (fastest, CubeMX setting) | 3,826 | 634 | 7,700 / 932 | #174 |
+  | 2 | 1,796 | 98 | 3,610 / 299 | #177 |
+  | 1 | 36 | 0 | 84 / 0 | #175 |
+  | 0 (slowest) | 0 | 0 | 0 / 0 | #176 |
+
+  Reading does the same through the HyperRAM chip's own output drivers: with constant reads for 60 s, 1,473 / 227 bus errors at 34 Ω (#192) and 2 / 2 at 115 Ω (#201). The CDC build that lost 243 and 230 frames in #168 and #169 lost none with slow pins (#190).
+- **What is left:** 5 minutes of constant reading at full load (3.8 GB, far more than in normal use) still cost 44 of 2,071,292 frames on J4 and none on J5 (#203); without HyperRAM use 0 (#204). Constant recording with a 3 s PC pause in every 10 s lost 0 of 4.13 million (#202).
+- **Not known:** how the noise reaches CAN reception (supply, ground or crosstalk). FD2_CANRX and FD1_CANRX have no HyperRAM line within 0.6 mm on their own layer.
+- **Workaround (firmware, default since 2026-12-23):** `BA2_HYPERRAM_PIN_SPEED` 0, `BA2_HYPERRAM_CLOCK_DIVIDER` 20 (13.2 MHz, the slow pins' limit), `BA2_HYPERRAM_DRIVE` 1 and `BA2_HYPERRAM_DQS_DELAY` 3. The strobe delay is needed: without it the weakest drivers gave wrong bits on DQ4 (#184), with it the full 16 MB test is clean (#198).
+- **Fix for next revision:**
+  - [ ] Series resistors (about 22–33 Ω) at the MCU for the HyperRAM clock, data, RWDS and chip select.
+  - [ ] Check the return paths and decoupling of IC3 and of the MCU's VDD pins next to its HyperRAM pins.
+  - [ ] Keep the CAN receive lines away from the HyperRAM lines on all layers.
+- **Status:** Open, works with the firmware settings above.
 
 ### HW-017 — C43 behind D3 disturbs CAN FD after a pause
 

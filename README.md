@@ -105,6 +105,11 @@ storage uses a dedicated `RAM_D2` section; HyperRAM scratch batches use DTCM and
 polling OSPI transfers. The linker also reserves a CAN TX section in `RAM_D3`;
 that reservation alone does not implement transmission.
 
+In the default firmware (SocketCAN) the HyperRAM holds a USB buffer, a trigger
+recording and a buffer for microSD logging: see
+[docs/HYPERRAM_BUFFERS.md](docs/HYPERRAM_BUFFERS.md). The rest of this section
+describes the capture check of the CDC firmware.
+
 HyperRAM capture reserves the first 4 KiB for future metadata. Records are
 written in batches of 32, with a 10 ms partial-batch flush interval. Verification
 reads batches of 31 to exercise different transaction boundaries.
@@ -248,6 +253,8 @@ error-generation requirement accordingly.
 - [`docs/SAVVYCAN.md`](docs/SAVVYCAN.md): how to view BA2 traffic in SavvyCAN.
 - [`AN/`](AN/): reference material.
 - [`samplescode/`](samplescode/): USB3300 reference/sample code, not the active application.
+- [`tools/`](tools/): PC tool for trigger recordings and SD card logs.
+- [`tests/`](tests/): tests that run on a PC without the board.
 - [`scripts/`](scripts/): remote debug helper and related files.
 - [`Jenkinsfile`](Jenkinsfile): firmware build pipeline.
 

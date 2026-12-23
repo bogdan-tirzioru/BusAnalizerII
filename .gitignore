@@ -12,3 +12,6 @@
 
 # Python
 __pycache__/
+
+# Switches for one firmware build (hil/write_build_config.sh)
+ba2_build_config.h

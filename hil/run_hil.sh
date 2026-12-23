@@ -20,7 +20,7 @@
 #   HIL_CANGEN_STOP    command sent after the capture ['0' = pause traffic]
 #   HIL_USB_SECONDS    combined profile: USB CDC echo length, run while the
 #                      CAN capture is going on                  [15]
-#                      (socketcan profile: length of the SocketCAN receive)
+#                      (socketcan, usb_buffer, sd_log: length of the SocketCAN receive)
 #   HIL_CAN_BITRATE    socketcan profile: nominal bit rate         [1000000]
 #   HIL_CAN_DBITRATE   socketcan profile: data bit rate            [5000000]
 #   HIL_CAN_SUITE      can_suite profile: scenarios to run, a name from
@@ -51,9 +51,9 @@ HIL_CAN_BITRATE="${HIL_CAN_BITRATE:-1000000}"
 HIL_CAN_DBITRATE="${HIL_CAN_DBITRATE:-5000000}"
 HIL_CAN_SUITE="${HIL_CAN_SUITE:-smoke}"
 HIL_CAN_CHANNELS="${HIL_CAN_CHANNELS:-both}"
-if [[ "$HIL_PROFILE" == can_suite ]]; then
-  HIL_CANGEN_CMDS=""      # the suite configures the generator itself
-  HIL_SECONDS=2700        # upper limit; the capture ends with the suite
+if [[ "$HIL_PROFILE" == can_suite || "$HIL_PROFILE" == trigger ]]; then
+  HIL_CANGEN_CMDS=""      # the test configures the generator itself
+  HIL_SECONDS=2700        # upper limit; the capture ends with the test
 fi
 
 rules="$here/expect/${HIL_PROFILE}.rules"
@@ -78,6 +78,7 @@ fail=0
 [[ -f "$rules" ]] || { echo "ERROR: no rule file $rules"; fail=1; }
 [[ -f "$image" ]] || { echo "ERROR: no image $image"; fail=1; }
 need_cangen="$HIL_CANGEN_CMDS"
+[[ "$HIL_PROFILE" == trigger ]] && need_cangen=1
 if [[ "$HIL_PROFILE" == can_suite ]]; then
   need_cangen=1
   # A typing error in the suite should fail before the board is flashed.
@@ -162,7 +163,8 @@ ready="$out/.capture-ready"
 rm -f "$ready"
 cap_args=(capture --port "$HIL_CONSOLE_PORT" --baud "$HIL_CONSOLE_BAUD"
           --seconds "$HIL_SECONDS" --out "$out/console.log" --ready-file "$ready")
-[[ -n "$stop_regex" ]] && cap_args+=(--stop-regex "$stop_regex")
+[[ -n "$stop_regex" ]] && cap_args+=(--stop-regex "$stop_regex"
+                                 --stop-after "BusAnalyzerII console ready")
 "${serial_tool[@]}" "${cap_args[@]}" &
 cap_pid=$!
 for _ in $(seq 50); do [[ -f "$ready" ]] && break; sleep 0.1; done
@@ -180,7 +182,7 @@ if [[ "$HIL_PROFILE" == combined ]]; then
   python3 -I "$here/usb_cdc_check.py" --wait 20 --seconds "$HIL_USB_SECONDS" \
     --out "$out/usb-cdc.txt" > "$out/usb-cdc.stdout" 2>&1 &
   usb_pid=$!
-elif [[ "$HIL_PROFILE" == socketcan ]]; then
+elif [[ "$HIL_PROFILE" =~ ^(socketcan|usb_buffer|sd_log)$ ]]; then
   # Linux brings the BA2 gs_usb interfaces up (listen-only) and counts the
   # generator frames on them while the console capture runs.
   echo "Starting host-side SocketCAN receive (${HIL_USB_SECONDS}s) during the capture..."
@@ -197,6 +199,12 @@ if [[ "$HIL_PROFILE" == can_suite ]]; then
     --channels "$HIL_CAN_CHANNELS" --out "$out/can-suite.txt" \
     --generator-log "$out/cangen.log" || usb_rc=$?
   sleep 1.5   # one more status line from the board
+  kill "$cap_pid" 2>/dev/null || true
+elif [[ "$HIL_PROFILE" == trigger ]]; then
+  echo "Running the trigger recording test..."
+  python3 -I "$here/trigger_check.py" --port "$HIL_CANGEN_PORT" \
+    --out "$out/trigger.txt" --generator-log "$out/cangen.log" || usb_rc=$?
+  sleep 1.5
   kill "$cap_pid" 2>/dev/null || true
 else
   echo "Capturing console for up to ${HIL_SECONDS}s..."
@@ -236,7 +244,7 @@ elif [[ "$HIL_PROFILE" == combined ]]; then
     echo "USB CDC RESULT: FAIL (no result file)" >> "$out/hil-summary.txt"
     (( rc == 0 )) && rc=1
   fi
-elif [[ "$HIL_PROFILE" == socketcan ]]; then
+elif [[ "$HIL_PROFILE" =~ ^(socketcan|usb_buffer|sd_log)$ ]]; then
   echo "----- socketcan (during capture) -----"
   cat "$out/socketcan.stdout" 2>/dev/null
   (( rc == 0 )) && rc=$usb_rc
@@ -252,6 +260,14 @@ elif [[ "$HIL_PROFILE" == can_suite ]]; then
     cat "$out/can-suite.txt" >> "$out/hil-summary.txt"
   else
     echo "CAN SUITE RESULT: FAIL (no result file)" >> "$out/hil-summary.txt"
+    (( rc == 0 )) && rc=1
+  fi
+elif [[ "$HIL_PROFILE" == trigger ]]; then
+  (( rc == 0 )) && rc=$usb_rc
+  if [[ -s "$out/trigger.txt" ]]; then
+    cat "$out/trigger.txt" >> "$out/hil-summary.txt"
+  else
+    echo "TRIGGER RESULT: FAIL (no result file)" >> "$out/hil-summary.txt"
     (( rc == 0 )) && rc=1
   fi
 fi

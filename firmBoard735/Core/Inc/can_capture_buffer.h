@@ -32,8 +32,34 @@ enum
   CAN_FRAME_FLAG_BRS       = (1U << 3),
   CAN_FRAME_FLAG_ESI       = (1U << 4),
   /* Set for logical CAN channel 2 (FDCAN3); clear for channel 1 (FDCAN1). */
-  CAN_FRAME_FLAG_CHANNEL_2 = (1U << 5)
+  CAN_FRAME_FLAG_CHANNEL_2 = (1U << 5),
+  /* Not a CAN frame but a CAN_EventRecord (can_buffers.h). */
+  CAN_FRAME_FLAG_EVENT     = (1U << 7)
 };
+
+/*
+ * Independent readers of the queue. A slot is free again when every active
+ * reader has passed it. USB is active after Init() and is the reader of the
+ * Peek/Release/Pop calls below; the others are used by can_buffers.c.
+ */
+typedef enum
+{
+  CAN_READER_USB = 0,
+  CAN_READER_TRIGGER,
+  CAN_READER_SD,
+  CAN_READER_COUNT
+} CAN_CaptureReader;
+
+/* An activated reader starts with the next record that is written. */
+void CAN_CaptureBuffer_SetReader(CAN_CaptureReader reader, bool active);
+/* Records that wait for this reader, 0 when it is not active. */
+uint32_t CAN_CaptureBuffer_GetLag(CAN_CaptureReader reader);
+/* Oldest records of this reader that are contiguous in memory. */
+const CAN_SnifferFrame *CAN_CaptureBuffer_PeekRun(CAN_CaptureReader reader,
+                                                  uint32_t *count);
+void CAN_CaptureBuffer_Advance(CAN_CaptureReader reader, uint32_t count);
+uint32_t CAN_CaptureBuffer_GetReadSequence(CAN_CaptureReader reader);
+uint32_t CAN_CaptureBuffer_GetWriteSequence(void);
 
 void CAN_CaptureBuffer_Init(void);
 

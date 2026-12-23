@@ -13,7 +13,9 @@ pipeline {
            description: 'Git branch pattern or refs/tags/<tag>')
     booleanParam(name: 'RUN_HIL', defaultValue: false,
            description: 'After the build, flash the board with J-Link, capture its console and check it (hil/README.md)')
-    choice(name: 'HIL_PROFILE', choices: ['hyperram', 'boot', 'can', 'can_iso', 'usb', 'combined', 'socketcan', 'can_suite'],
+    text(name: 'FIRMWARE_DEFINES', defaultValue: '',
+           description: 'Firmware switches for this build only, one NAME=VALUE per line, e.g. BA2_HYPERRAM_FULL_TEST=2 (see main.h)')
+    choice(name: 'HIL_PROFILE', choices: ['hyperram', 'hyperram_full', 'boot', 'can', 'can_iso', 'usb', 'combined', 'socketcan', 'can_suite', 'usb_buffer', 'trigger', 'sd_log'],
            description: 'Pass/fail rules: hil/expect/<profile>.rules')
     string(name: 'HIL_SECONDS', defaultValue: '30',
            description: 'Console capture length in seconds (a profile may stop earlier)')
@@ -82,6 +84,13 @@ test -x "$GNU_ARM_BIN/arm-none-eabi-gcc"
 
     stage('Build Debug') {
       steps {
+        withEnv(["FIRMWARE_DEFINES=${params.FIRMWARE_DEFINES ?: ''}",
+                 "HIL_PROFILE=${params.HIL_PROFILE ?: 'hyperram'}"]) {
+          sh '''#!/usr/bin/env bash
+set -euo pipefail
+bash hil/write_build_config.sh "$PROJECT_NAME/Core/Inc/ba2_build_config.h"
+'''
+        }
         timeout(time: 15, unit: 'MINUTES') {
           sh '''#!/usr/bin/env bash
 set -euo pipefail

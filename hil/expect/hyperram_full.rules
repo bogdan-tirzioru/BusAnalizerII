@@ -1,0 +1,9 @@
+# hyperram + the pattern test over all 16 MiB (HyperRAM_Test_Full).
+# Needs firmware built with BA2_HYPERRAM_FULL_TEST >= 1 (number of passes);
+# the Jenkins job adds that define for this profile.
+include  hyperram.rules
+order    HYPERRAM FULL TEST: PASS
+require  Full test pass \d+/\d+ done
+max_last 0 Full test bad words\s*:\s*(\d+)
+max_last 0 Full test HAL errors\s*:\s*(\d+)
+stop     CAN rx=\d+

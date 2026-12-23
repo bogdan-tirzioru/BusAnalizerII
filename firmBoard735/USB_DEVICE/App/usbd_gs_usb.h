@@ -11,6 +11,7 @@ extern "C" {
 
 #define GS_USB_IN_EP                         0x81U
 #define GS_USB_OUT_EP                        0x01U
+#define GS_USB_RECORDS_EP                    0x82U  /* interface 1 */
 #define GS_USB_FS_MAX_PACKET_SIZE            64U
 #define GS_USB_HS_MAX_PACKET_SIZE            512U
 #define GS_USB_HOST_FRAME_HEADER_SIZE        12U
@@ -33,6 +34,21 @@ enum
   GS_USB_BREQ_SET_USER_ID = 9U,
   GS_USB_BREQ_DATA_BITTIMING = 10U,
   GS_USB_BREQ_BT_CONST_EXT = 11U
+};
+
+/*
+ * BA2 requests for the HyperRAM buffers (can_buffers.h), used by
+ * tools/ba2_capture.py. Vendor requests to the device, not the interface, so
+ * they work while the Linux gs_usb driver owns the interface.
+ */
+enum
+{
+  GS_USB_BA2_STATUS = 0x60U,  /* IN,  CAN_BuffersStatus                       */
+  GS_USB_BA2_ARM = 0x61U,     /* OUT, CAN_TriggerConfig                       */
+  GS_USB_BA2_FORCE = 0x62U,   /* OUT, no data                                 */
+  GS_USB_BA2_READ = 0x63U,    /* OUT, no data; up to 56 records from record
+                               * wValue | wIndex << 16 on come on 0x82       */
+  GS_USB_BA2_DISARM = 0x64U   /* OUT, no data                                 */
 };
 
 enum
@@ -146,6 +162,10 @@ extern USBD_ClassTypeDef USBD_GS_USB;
 uint8_t USBD_GS_USB_Transmit(USBD_HandleTypeDef *pdev,
                              uint8_t *buffer,
                              uint32_t length);
+/* Trigger recording for ba2_capture.py. Call with interrupts disabled. */
+uint8_t USBD_GS_USB_SendRecords(USBD_HandleTypeDef *pdev,
+                                uint8_t *buffer,
+                                uint32_t length);
 uint8_t USBD_GS_USB_TxSlotsAvailable(USBD_HandleTypeDef *pdev);
 
 #ifdef __cplusplus

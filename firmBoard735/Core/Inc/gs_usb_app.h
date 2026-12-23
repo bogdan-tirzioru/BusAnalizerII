@@ -17,6 +17,9 @@
 
 void GS_USB_App_Init(void);
 void GS_USB_App_Task(void);
+bool GS_USB_App_IsConfigured(void);
+/* Answers a pending GS_USB_BA2_READ request (can_buffers.c). */
+void GS_USB_App_SendRecords(uint8_t *data, uint32_t bytes);
 
 /* Called from the USB class (interrupt context). */
 uint8_t GS_USB_App_ChannelCount(void);

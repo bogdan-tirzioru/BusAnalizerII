@@ -78,7 +78,7 @@ Successful response after the 4-byte response prefix:
 | 1 | RTC valid/readable |
 | 2 | reserved |
 
-Current firmware reports an FDCAN kernel clock of 80 MHz and 8 MiB HyperRAM.
+Current firmware reports an FDCAN kernel clock of 80 MHz and 16 MiB HyperRAM.
 
 ### `0x0002 GET_STATUS`
 
