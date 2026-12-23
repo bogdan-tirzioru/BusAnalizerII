@@ -1,0 +1,14 @@
+# Everything except 'limits' (may fail without a fault) and 'soak' (long).
+# The last three need generator firmware with 'frame remote', 'id mix', 'esi'
+# and 'disturb'; an older one stops the run there with a clear message.
+@include formats
+@include bit_patterns
+@include bitrates
+@include rates_lengths
+@include load
+@include networks
+@include quiet_bus
+@include reconfig
+@include remote
+@include id_esi
+@include bus_errors

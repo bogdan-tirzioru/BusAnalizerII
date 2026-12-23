@@ -1,0 +1,100 @@
+# From light to heavy traffic, and traffic that starts and stops. All pauses are
+# shorter than 10 ms; 'quiet_bus' covers the longer ones.
+
+[FD 1M/5M, load 5%]
+can fd 1m 5m
+5
+count 645
+
+[FD 1M/5M, load 10%]
+can fd 1m 5m
+10
+count 1290
+
+[FD 1M/5M, load 25%]
+can fd 1m 5m
+25
+count 3225
+
+[FD 1M/5M, load 50%]
+can fd 1m 5m
+50
+count 6450
+
+[FD 1M/5M, load 75%]
+can fd 1m 5m
+75
+count 9675
+
+[FD 1M/5M, load 90%]
+can fd 1m 5m
+90
+count 11610
+
+[classic 1M, 500 frames/s]
+can classic 1m
+rate 500
+count 1500
+
+[classic 1M, 2000 frames/s]
+can classic 1m
+rate 2000
+count 6000
+
+[classic 1M, 4000 frames/s]
+can classic 1m
+rate 4000
+count 12000
+
+[classic 1M, 6000 frames/s]
+can classic 1m
+rate 6000
+count 18000
+
+[FD 1M/5M, bursts of 2]
+can fd 1m 5m
+burst 2 1ms
+count 2000
+
+[FD 1M/5M, bursts of 10]
+can fd 1m 5m
+burst 10 2ms
+count 2000
+
+[FD 1M/5M, bursts of 50]
+can fd 1m 5m
+burst 50 5ms
+count 2000
+
+[FD 1M/5M, bursts of 500]
+can fd 1m 5m
+burst 500 5ms
+count 5000
+
+[FD 1M/5M, bursts of 2000]
+can fd 1m 5m
+burst 2000 9ms
+count 20000
+
+[FD 1M/5M, uneven pauses 100 us to 5 ms]
+can fd 1m 5m
+gap 100us 5ms
+count 2000
+
+[FD 1M/5M, uneven bursts, all lengths and types]
+can fd 1m 5m
+len all
+frame mix
+id 000 0ff
+burst 20 500us 8ms
+count 12288
+
+[classic 1M, bursts of 100]
+can classic 1m
+burst 100 3ms
+count 10000
+
+[classic 125k, bursts of 20]
+can classic 125k
+burst 20 5ms
+count 2000

@@ -1,6 +1,6 @@
 # How long may the bus be quiet before a frame gets lost? Fixed pauses first,
 # then random ones: a failing channel prints the pauses that cost frames.
-# Written for the J4 loss seen on Rev B #1 on 2026-12-22 (12 to 23 ms).
+# Written for the losses on Rev B #1 that C43 caused (HW-017).
 
 [pause 1 ms]
 can fd 1m 5m

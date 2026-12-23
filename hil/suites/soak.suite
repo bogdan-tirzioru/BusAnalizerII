@@ -1,0 +1,22 @@
+# Long runs, about 13 minutes. Any loss that is too rare for the short suites.
+
+[FD 1M/5M, full load]
+can fd 1m 5m
+100
+count 500000
+
+[FD 1M/5M, all lengths, types and 11-bit IDs]
+can fd 1m 5m
+len all
+frame mix
+id 000 7ff
+rate 1000
+count 294912
+
+[classic 500k, all lengths, 29-bit IDs]
+can classic 500k
+len all
+id 18fe0000 18feffff
+data random
+rate 1000
+count 300000

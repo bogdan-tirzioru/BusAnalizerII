@@ -1,0 +1,223 @@
+# Bits that are hard on the receiver: long runs of equal bits (stuffing), many
+# edges, and 29-bit IDs where many bits change at once. Adds to 'formats'.
+
+[classic 1M, payload 00, most stuff bits]
+can classic 1m
+data 00
+rate 4000
+count 4000
+
+[classic 1M, payload FF]
+can classic 1m
+data ff
+rate 4000
+count 4000
+
+[classic 1M, payload 55, most edges]
+can classic 1m
+data 55
+rate 4000
+count 4000
+
+[classic 1M, payload AA]
+can classic 1m
+data aa
+rate 4000
+count 4000
+
+[classic 1M, payload 0F, runs of 4 bits]
+can classic 1m
+data 0f
+rate 4000
+count 4000
+
+[classic 1M, payload F0]
+can classic 1m
+data f0
+rate 4000
+count 4000
+
+[classic 1M, payload 1F, runs of 5 bits]
+can classic 1m
+data 1f
+rate 4000
+count 4000
+
+[classic 1M, payload E0]
+can classic 1m
+data e0
+rate 4000
+count 4000
+
+[classic 1M, payload CC]
+can classic 1m
+data cc
+rate 4000
+count 4000
+
+[FD 1M/5M, payload 0F]
+can fd 1m 5m
+data 0f
+rate 3000
+count 6000
+
+[FD 1M/5M, payload 1F]
+can fd 1m 5m
+data 1f
+rate 3000
+count 6000
+
+[FD 1M/5M, payload AA]
+can fd 1m 5m
+data aa
+rate 3000
+count 6000
+
+[FD 1M/5M, payload CC]
+can fd 1m 5m
+data cc
+rate 3000
+count 6000
+
+[FD 1M/5M, payload 00, full load]
+can fd 1m 5m
+data 00
+100
+count 14000
+
+[FD 1M/5M, payload FF, full load]
+can fd 1m 5m
+data ff
+100
+count 14000
+
+[FD 1M/5M, payload 55, full load]
+can fd 1m 5m
+data 55
+100
+count 14000
+
+[FD 1M/5M, random payload, full load]
+can fd 1m 5m
+data random
+100
+count 14000
+
+[FD 1M without rate switch, payload 00]
+can fd 1m 5m
+frame fd
+data 00
+rate 1000
+count 3000
+
+[lowest ID, payload 00]
+can classic 1m
+id 000
+data 00
+rate 4000
+count 4000
+
+[highest ID, payload FF]
+can classic 1m
+id 7ff
+data ff
+rate 4000
+count 4000
+
+[29-bit ID, small values, classic]
+can classic 1m
+id ext 0 1f
+rate 2000
+count 2048
+
+[29-bit ID, small values, FD]
+can fd 1m 5m
+id ext 0 1f
+len 8 64
+data random
+rate 2000
+count 4096
+
+[29-bit ID, carry into bit 11, classic]
+can classic 1m
+id ext 7f0 80f
+rate 2000
+count 2048
+
+[29-bit ID, carry into bit 11, FD]
+can fd 1m 5m
+id ext 7f0 80f
+len 8 64
+data random
+rate 2000
+count 4096
+
+[29-bit ID, carry into bit 18, classic]
+can classic 1m
+id 3fff0 4000f
+rate 2000
+count 2048
+
+[29-bit ID, carry into bit 18, FD]
+can fd 1m 5m
+id 3fff0 4000f
+len 8 64
+data random
+rate 2000
+count 4096
+
+[29-bit ID, carry into bit 28, classic]
+can classic 1m
+id ffffff0 1000000f
+rate 2000
+count 2048
+
+[29-bit ID, carry into bit 28, FD]
+can fd 1m 5m
+id ffffff0 1000000f
+len 8 64
+data random
+rate 2000
+count 4096
+
+[29-bit ID, 0101 pattern, classic]
+can classic 1m
+id 15555540 1555557f
+rate 2000
+count 2048
+
+[29-bit ID, 0101 pattern, FD]
+can fd 1m 5m
+id 15555540 1555557f
+len 8 64
+data random
+rate 2000
+count 4096
+
+[29-bit ID, 1010 pattern, classic]
+can classic 1m
+id aaaaa80 aaaaabf
+rate 2000
+count 2048
+
+[29-bit ID, 1010 pattern, FD]
+can fd 1m 5m
+id aaaaa80 aaaaabf
+len 8 64
+data random
+rate 2000
+count 4096
+
+[29-bit ID, highest, classic]
+can classic 1m
+id 1fffffe0 1fffffff
+rate 2000
+count 2048
+
+[29-bit ID, highest, FD]
+can fd 1m 5m
+id 1fffffe0 1fffffff
+len 8 64
+data random
+rate 2000
+count 4096

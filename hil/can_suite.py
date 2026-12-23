@@ -13,6 +13,10 @@
   gap 20ms
   count 500                required: frames to send
   @channels j5             optional: only this channel
+  @listen j5 can fd 1m 2m  optional: Linux opens it with other settings
+  @expect j5 none          optional: it must receive nothing (wrong settings)
+  @include formats         before the first scenario or between two: all
+                           scenarios of another suite
 
 For each scenario the generator is stopped and configured, Linux brings the
 BA2 channels up listen-only at the same bit rates, and only then the generator
@@ -21,8 +25,12 @@ Each channel must deliver exactly the frames that were sent: ID, type, length,
 payload and order. The generator checks its own frames with its second CAN
 port, so a fault on the bus is told apart from a loss in BA2.
 
+Verdict of a scenario: PASS, FAIL, or KNOWN when the only thing wrong is a
+fault that is already on record (KNOWN_FAULT below). --strict turns it off.
+
 Needs generator_CAN with the 'start' and 'count' commands, and permission for
-`ip link` (hil/README.md). Exit 0 = pass, 1 = fail, 2 = setup problem.
+`ip link` (hil/README.md). Exit 0 = pass, 1 = fail, 2 = setup problem,
+3 = nothing failed except known faults.
 """
 import argparse
 import os
@@ -46,6 +54,17 @@ from socketcan_check import (CAN_EFF_FLAG, CAN_ERR_FLAG, CAN_RAW_FD_FRAMES,  # n
 
 CHANNEL = {0: "J4", 1: "J5"}
 CHANNELS = {"both": (0, 1), "j4": (0,), "j5": (1,)}
+
+# An open hardware fault that loses frames after a quiet bus. None = there is
+# none, so every loss fails. While one is on record, for example
+#   {"quiet_ms": 10.0, "text": "frames fail after a quiet bus"}
+# scenarios with only such losses end as KNOWN. It was in use for Rev B #1 until
+# C43 was removed on 2026-12-23 (HW-017 in docs/HW_ISSUES.md).
+KNOWN_FAULT = None
+# A single error at the start of a run (8 on the transmit error counter) is only
+# mentioned; from here on the bus counts as faulty.
+TEC_FAULT = 32
+
 CAN_RAW_ERR_FILTER = 2
 SO_TIMESTAMPNS = 35
 REJECTED = re.compile(r"Unknown command|CAN command failed|Command too long|"
@@ -63,9 +82,34 @@ class Scenario:
         self.commands = []
         self.channels = None
         self.plan = Plan()
+        self.listen = {}         # channel -> Plan with other bus settings
+        self.silent = set()      # channels that must receive nothing
+
+    def directive(self, w):
+        """Apply '@...' already split into words. Raises ValueError."""
+        if len(w) < 2 or w[1] not in CHANNELS:
+            raise ValueError("expected '@channels|@listen|@expect both|j4|j5 ...'")
+        if w[0] == "channels" and len(w) == 2:
+            self.channels = w[1]
+        elif w[0] == "listen" and len(w) > 2 and w[2] == "can":
+            for c in CHANNELS[w[1]]:
+                self.listen[c] = Plan()
+                self.listen[c].command(" ".join(w[2:]))
+        elif w[0] == "expect" and w[2:] == ["none"]:
+            self.silent.update(CHANNELS[w[1]])
+        else:
+            raise ValueError(f"unknown directive '@{' '.join(w)}'")
 
 
-def load_suite(path):
+def suite_path(name):
+    here = os.path.dirname(os.path.abspath(__file__))
+    return name if os.path.isfile(name) else f"{here}/suites/{name}.suite"
+
+
+def load_suite(path, parents=()):
+    if os.path.realpath(path) in parents:
+        raise ValueError(f"{path}: suites include each other")
+    parents += (os.path.realpath(path),)
     suite = []
     with open(path, encoding="utf-8") as f:
         for n, raw in enumerate(f, 1):
@@ -76,14 +120,20 @@ def load_suite(path):
             if line.startswith("[") and line.endswith("]"):
                 suite.append(Scenario(line[1:-1].strip(), where))
                 continue
-            if not suite:
+            if line.startswith("@include "):
+                name = line.split(None, 1)[1]
+                for s in load_suite(suite_path(name), parents):
+                    s.name = f"{name}: {s.name}"
+                    suite.append(s)
+                continue
+            if not suite or suite[-1].where.split(":")[0] != os.path.basename(path):
                 raise ValueError(f"{where}: command before the first [scenario]")
             s = suite[-1]
             if line.startswith("@"):
-                w = line[1:].split()
-                if len(w) != 2 or w[0] != "channels" or w[1] not in CHANNELS:
-                    raise ValueError(f"{where}: expected '@channels both|j4|j5'")
-                s.channels = w[1]
+                try:
+                    s.directive(line[1:].lower().split())
+                except ValueError as e:
+                    raise ValueError(f"{where}: {e}") from None
                 continue
             try:
                 s.plan.command(line)
@@ -193,13 +243,15 @@ def decode(buf):
     if can_id & CAN_RTR_FLAG:
         kind = "remote"
     return Frame(can_id & (0x1FFFFFFF if ext else 0x7FF), ext, kind,
-                 bytes(buf[8:8 + length])), False
+                 bytes(buf[8:8 + length]),
+                 kind in ("fd", "brs") and bool(flags & 0x02)), False
 
 
 class Result:
-    def __init__(self, plan, raw):
+    def __init__(self, plan, raw, silent=False):
+        self.plan, self.silent = plan, silent
         self.received = {}   # counter -> time
-        self.wrong = self.repeated = self.errors = 0
+        self.wrong = self.repeated = self.errors = self.passive = 0
         self.example = ""
         expected = 0
         for stamp, buf in raw:
@@ -221,9 +273,37 @@ class Result:
                                         f"{frame.data[:12].hex(' ')}")
                 continue
             self.received[counter] = stamp
+            self.passive += frame.esi and not plan.frame(counter).esi
             expected = counter + 1
         self.missing = plan.count - len(self.received)
-        self.ok = not (self.missing or self.wrong or self.repeated)
+        if silent:
+            self.ok = not (self.received or self.wrong or self.repeated)
+        else:
+            self.ok = not (self.missing or self.wrong or self.repeated)
+
+    def only_quiet_losses(self, others, quiet_ms):
+        """True when frames are missing and nothing else is wrong, and every
+        missing frame came after at least quiet_ms without a frame, or right
+        after such a frame that is missing too."""
+        if self.silent or not self.missing or self.wrong or self.repeated:
+            return False
+        seen = {}                             # when any channel got a frame
+        for r in (*others, self):
+            seen.update(r.received)
+        for c in range(1, self.plan.count):   # before frame 0 the bus is quiet
+            if c in self.received or c - 1 not in self.received:
+                continue
+            if c in seen:
+                pause = seen[c] - seen[c - 1]
+            else:
+                # Nobody got it. With random pauses only the time up to the
+                # next frame is known.
+                pause = self.plan.pause_before(c)
+                if self.plan.longest_pause() > pause > 0 and c + 1 in seen:
+                    pause = seen[c + 1] - seen[c - 1]
+            if pause * 1000 < quiet_ms:
+                return False
+        return True
 
 
 def loss_spacing(plan, bad, others):
@@ -247,8 +327,56 @@ def ip_link(ip, ifname, *args):
         raise SetupError(f"{' '.join(cmd)}: {(r.stderr or r.stdout).strip()}")
 
 
+def bus_settings(plan):
+    bus = ["type", "can", "bitrate", str(plan.bitrate), "sample-point", "0.875"]
+    if plan.fd:
+        bus += ["dbitrate", str(plan.dbitrate), "dsample-point", "0.8"]
+    return bus + ["fd", "on" if plan.fd else "off", "listen-only", "on"]
+
+
+class BusErrors:
+    """Bus errors the generator reports during a run that asked for none."""
+
+    def __init__(self):
+        self.tec = self.busoff = 0
+
+    def add(self, line):
+        self.busoff += line.startswith("BUSOFF ")
+        m = re.search(r"C1 TEC=(\d+)", line)
+        if m:
+            self.tec = max(self.tec, int(m.group(1)))
+
+    def fault(self):
+        return self.busoff > 0 or self.tec >= TEC_FAULT
+
+    def __str__(self):
+        return f"transmit error counter up to {self.tec}, bus-off {self.busoff} times"
+
+
+def judge(verdict, results, drops, known=KNOWN_FAULT, bus=None):
+    """PASS, FAIL or KNOWN for one scenario."""
+    bus_fault = bus is not None and bus.fault()
+    bad = [c for c, r in results.items() if not r.ok or drops[c]]
+    if not verdict and not bad and not bus_fault:
+        return "PASS"
+    if verdict or not known or any(drops.values()):
+        return "FAIL"
+    if any(not results[c].received for c in bad):
+        return "FAIL"   # nothing at all: unplugged or dead, not the pause fault
+    if bus_fault:
+        plan = next(iter(results.values())).plan
+        if plan.longest_pause() * 1000 < known["quiet_ms"]:
+            return "FAIL"
+    for c in bad:
+        others = [r for k, r in results.items() if k != c and not r.silent]
+        if not results[c].only_quiet_losses(others, known["quiet_ms"]):
+            return "FAIL"
+    return "KNOWN"
+
+
 def run_scenario(s, gen, ifaces, ip):
-    """Returns (generator verdict or '', {channel: Result}, {channel: drops})."""
+    """Returns (generator verdict or '', {channel: Result}, {channel: drops},
+    BusErrors)."""
     plan = s.plan
     gen.command("stop")
     for ifname, _ in ifaces:
@@ -256,15 +384,15 @@ def run_scenario(s, gen, ifaces, ip):
     for c in s.commands:
         gen.command(c)
     gen.command("stop")   # a rate or gap command starts the traffic
+    # Up to 32 frames are still queued in the generator, or stuck in it after a
+    # bus-off. 'count' answers only when they are sent or dropped.
+    gen.command(f"count {plan.count}")
+    time.sleep(0.05)
 
-    bus = ["type", "can", "bitrate", str(plan.bitrate), "sample-point", "0.875"]
-    if plan.fd:
-        bus += ["dbitrate", str(plan.dbitrate), "dsample-point", "0.8"]
-    bus += ["fd", "on" if plan.fd else "off", "listen-only", "on"]
     receivers = []
     try:
         for ifname, channel in ifaces:
-            ip_link(ip, ifname, *bus)
+            ip_link(ip, ifname, *bus_settings(s.listen.get(channel, plan)))
             ip_link(ip, ifname, "up")
             receivers.append(Receiver(ifname, channel))
         time.sleep(0.2)
@@ -273,13 +401,18 @@ def run_scenario(s, gen, ifaces, ip):
         by_fd = {r.sock.fileno(): r for r in receivers}
         deadline = time.monotonic() + 2 * plan.duration() + 10
         done = ""
+        bus = BusErrors()
         while time.monotonic() < deadline:
             ready, _, _ = select.select([*by_fd, gen.fd], [], [], 0.2)
             for fd in ready:
                 if fd in by_fd:
                     by_fd[fd].read()
             if gen.fd in ready:
-                hits = [t for t in gen.lines() if t.startswith("GENDONE")]
+                lines = gen.lines()
+                if not plan.disturbed():
+                    for t in lines:
+                        bus.add(t)
+                hits = [t for t in lines if t.startswith("GENDONE")]
                 if hits and not done:
                     done = hits[0]
                     deadline = time.monotonic() + 0.5   # frames still in USB
@@ -289,10 +422,13 @@ def run_scenario(s, gen, ifaces, ip):
         else:
             v = {k: int(x) for k, x in re.findall(r"(\w+)=(\d+)", done)}
             clean = (v.get("sent") == v.get("rx") == plan.count
-                     and not any(x for k, x in v.items() if k not in ("sent", "rx")))
+                     and v.get("disturbed", 0) == plan.disturbed()
+                     and not any(x for k, x in v.items()
+                                 if k not in ("sent", "rx", "disturbed")))
             verdict = "" if clean else done
         drops = {r.channel: r.new_drops() for r in receivers}
-        return verdict, {r.channel: Result(plan, r.raw) for r in receivers}, drops
+        return verdict, {r.channel: Result(plan, r.raw, r.channel in s.silent)
+                         for r in receivers}, drops, bus
     finally:
         for r in receivers:
             r.sock.close()
@@ -310,6 +446,8 @@ def main():
     ap.add_argument("--wait", type=float, default=20.0,
                     help="seconds to wait for the BA2 USB interfaces")
     ap.add_argument("--ip", default=os.environ.get("HIL_IP_CMD", "sudo -n ip"))
+    ap.add_argument("--strict", action="store_true",
+                    help="count known faults as failures")
     ap.add_argument("--out")
     ap.add_argument("--generator-log")
     a = ap.parse_args()
@@ -320,15 +458,14 @@ def main():
         lines.append(text)
 
     def finish(rc):
-        log("CAN SUITE RESULT: " + ("PASS" if rc == 0 else "FAIL"))
+        log("CAN SUITE RESULT: " + ({0: "PASS", 3: "KNOWN FAULTS ONLY"}.get(rc, "FAIL")))
         if a.out:
             with open(a.out, "w", encoding="utf-8") as f:
                 f.write("\n".join(lines) + "\n")
         return rc
 
-    path = a.suite if os.path.isfile(a.suite) else f"{here}/suites/{a.suite}.suite"
     try:
-        suite = load_suite(path)
+        suite = load_suite(suite_path(a.suite))
     except (OSError, ValueError) as e:
         log(f"ERROR: {e}")
         return finish(2)
@@ -339,12 +476,12 @@ def main():
             return finish(2)
     if a.list:
         for s in suite:
-            print(f"{s.name:32} ~{s.plan.duration():5.1f} s  {'; '.join(s.commands)}")
+            print(f"{s.name:44} ~{s.plan.duration():5.1f} s  {'; '.join(s.commands)}")
         print(f"{len(suite)} scenarios, about {sum(s.plan.duration() + 2 for s in suite):.0f} s")
         return 0
 
     gen = None
-    failed = 0
+    count = {"PASS": 0, "KNOWN": 0, "FAIL": 0}
     try:
         port = a.port
         if not port:
@@ -368,28 +505,44 @@ def main():
             if not ifaces:
                 log(f"SKIP {s.name}: not for --channels {a.channels}")
                 continue
-            verdict, results, drops = run_scenario(s, gen, ifaces, shlex.split(a.ip))
-            ok = not verdict and all(r.ok and not drops[c] for c, r in results.items())
-            failed += not ok
-            cells = ", ".join(f"{CHANNEL[c]} {len(r.received)}/{s.plan.count}"
+            verdict, results, drops, bus = run_scenario(s, gen, ifaces, shlex.split(a.ip))
+            status = judge(verdict, results, drops,
+                           None if a.strict else KNOWN_FAULT, bus)
+            count[status] += 1
+            cells = ", ".join(f"{CHANNEL[c]} {len(r.received)}/"
+                              f"{'0 (wrong settings)' if r.silent else s.plan.count}"
                               for c, r in results.items())
-            log(f"{'PASS' if ok else 'FAIL'} {s.name}: {cells}")
+            log(f"{status} {s.name}: {cells}")
+            if status == "KNOWN":
+                log(f"     known fault: {KNOWN_FAULT['text']}")
             if verdict:
                 log(f"     generator or bus fault: {verdict}")
+            if bus.tec or bus.busoff:
+                log(f"     generator saw bus errors nobody asked for: {bus}")
+            if s.plan.disturbed():
+                log(f"     {s.plan.disturbed()} frames destroyed on purpose and sent again")
             for c, r in results.items():
+                if r.passive:
+                    log(f"     {CHANNEL[c]}: {r.passive} frames while the generator "
+                        "was error passive")
                 if r.ok and not drops[c]:
                     continue
                 log(f"     {CHANNEL[c]}: missing={r.missing} "
                     f"({100 * r.missing / s.plan.count:.2f}%) wrong={r.wrong} "
                     f"repeated={r.repeated} errframes={r.errors} kernel_drops={drops[c]}")
+                if r.silent:
+                    log(f"     {CHANNEL[c]}: should have received nothing")
+                    continue
                 if r.example:
                     log(f"     {CHANNEL[c]}: first wrong frame {r.example}")
                 if r.missing:
-                    text = loss_spacing(s.plan, r, [o for k, o in results.items() if k != c])
+                    text = loss_spacing(s.plan, r, [o for k, o in results.items()
+                                                   if k != c and not o.silent])
                     if text:
                         log(f"     {CHANNEL[c]}: {text}")
-        log(f"{len(suite)} scenarios, {failed} failed")
-        rc = 1 if failed else 0
+        log(f"{sum(count.values())} scenarios: {count['PASS']} passed, {count['FAIL']} failed, "
+            f"{count['KNOWN']} with the known fault only")
+        rc = 1 if count["FAIL"] else 3 if count["KNOWN"] else 0
     except (SetupError, OSError) as e:
         log(f"ERROR: {e}")
         rc = 2

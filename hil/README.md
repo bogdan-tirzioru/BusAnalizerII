@@ -130,10 +130,44 @@ and order. `HIL_CANGEN_CMDS` and `HIL_SECONDS` are not used.
 | Suite | What it covers | Time |
 | --- | --- | --- |
 | `smoke` | one short run of each kind of traffic | 1 min |
+| `full` | all suites below except `limits` and `soak` | 17 min |
+| `formats` | all lengths, frame types, 11 and 29-bit IDs, payload patterns at 1M/5M | 1 min |
+| `bitrates` | all 20 bit rate combinations at full load, longest frames | 2 min |
+| `bit_patterns` | payloads and IDs with many stuff bits or edges, 29-bit ID boundaries | 2 min |
+| `rates_lengths` | every length at every bit rate, FD without rate switch, each FD length back to back | 2 min |
+| `load` | load from 5 to 90%, bursts of 2 to 2000 frames, uneven pauses below 10 ms | 2 min |
+| `networks` | bit rates, IDs and lengths as on CANopen, J1939, diagnostics and car networks | 1 min |
 | `quiet_bus` | pauses from 1 ms to 1 s between frames, fixed and random | 3 min |
-| `formats` | all lengths, frame types, 11 and 29-bit IDs, payload patterns | 1 min |
-| `bitrates` | all 20 bit rate combinations at full load | 2 min |
+| `reconfig` | bit rate and mode changes, one channel alone, wrong receiver settings and recovery | 1 min |
+| `remote` | remote frames alone and mixed with data frames | 1 min |
+| `id_esi` | 11 and 29-bit IDs in turn, CAN FD frames marked error passive (ESI) | 1 min |
+| `bus_errors` | frames destroyed on purpose; BA2 must still deliver each frame exactly once | 1 min |
 | `limits` | short frames at the highest rate; may fail, shows where the limit is | 2 min |
+| `soak` | long runs, over a million frames | 13 min |
+
+Each scenario ends as:
+
+- `PASS`: every frame arrived, correct and in order.
+- `FAIL`: anything else. The build turns red.
+- `KNOWN`: the only thing wrong is a hardware fault that is on record. The build
+  turns yellow (unstable), not green. No fault is on record now, so this doesn't
+  occur. `KNOWN_FAULT` in `can_suite.py` turns it on for frames lost after a
+  quiet bus. It was used until C43 was removed from Rev B #1 (HW-017): a board
+  with C43 fitted fails `quiet_bus`.
+  A channel that receives nothing at all is always a `FAIL`.
+
+A scenario also fails when the generator goes bus-off or counts many bus errors
+that the scenario didn't ask for, even if the repeated frames all arrived.
+
+Not covered, because the hardware or firmware can't do it:
+
+| CAN case | Why |
+| --- | --- |
+| BA2 sending, acknowledging, arbitration against other nodes | BA2 is receive-only, and the generator is the only sender |
+| Error frames shown in Linux | BA2 counts bus errors but doesn't pass error frames on |
+| Short circuits, broken wires, wrong termination | needs a fixture on the bus |
+| Exact time stamps | BA2 sends none yet; Linux stamps frames on arrival |
+| Bit timing tolerance, sample point limits, data rates other than 1, 2, 4, 5M | the generator's bit timings are fixed |
 
 A scenario is a name and generator commands, so a new test needs no code:
 
@@ -145,8 +179,10 @@ count 500
 ```
 
 The first command must be `can ...` and `count` is required. The commands are
-explained in the generator's `USAGE.md`. `@channels j5` limits a scenario to one
-channel. For a new suite, also add its name to `HIL_CAN_SUITE` in the
+explained in the generator's `USAGE.md`. Lines with `@` are for the test itself:
+`@channels j5` limits a scenario to one channel, `@listen j5 can fd 1m 2m` opens
+a channel with other settings than the bus has, `@expect j5 none` says it must
+then receive nothing, and `@include formats` takes over another suite. For a new suite, also add its name to `HIL_CAN_SUITE` in the
 Jenkinsfile.
 
 Without flashing, on a board that is already running (needs `ip link` rights):

@@ -1,0 +1,193 @@
+# Every payload length at every bit rate combination, and each FD length back to
+# back. 'formats' has the lengths at 1M/5M only, 'bitrates' only full frames.
+# CAN FD uses a 17-bit CRC up to 16 bytes and a 21-bit CRC from 20 bytes on.
+
+[every length, FD 125k/1m]
+can fd 125k 1m
+len all
+rate 800
+count 1600
+
+[every length, FD 125k/2m]
+can fd 125k 2m
+len all
+rate 800
+count 1600
+
+[every length, FD 125k/4m]
+can fd 125k 4m
+len all
+rate 800
+count 1600
+
+[every length, FD 125k/5m]
+can fd 125k 5m
+len all
+rate 800
+count 1600
+
+[every length, FD 250k/1m]
+can fd 250k 1m
+len all
+rate 1200
+count 2400
+
+[every length, FD 250k/2m]
+can fd 250k 2m
+len all
+rate 1200
+count 2400
+
+[every length, FD 250k/4m]
+can fd 250k 4m
+len all
+rate 1200
+count 2400
+
+[every length, FD 250k/5m]
+can fd 250k 5m
+len all
+rate 1200
+count 2400
+
+[every length, FD 500k/1m]
+can fd 500k 1m
+len all
+rate 1600
+count 3200
+
+[every length, FD 500k/2m]
+can fd 500k 2m
+len all
+rate 1600
+count 3200
+
+[every length, FD 500k/4m]
+can fd 500k 4m
+len all
+rate 1600
+count 3200
+
+[every length, FD 500k/5m]
+can fd 500k 5m
+len all
+rate 1600
+count 3200
+
+[every length, FD 1m/1m]
+can fd 1m 1m
+len all
+rate 1200
+count 4000
+
+[every length, FD 1m/2m]
+can fd 1m 2m
+len all
+rate 2000
+count 4000
+
+[every length, FD 1m/4m]
+can fd 1m 4m
+len all
+rate 2000
+count 4000
+
+[every length, FD 1m/5m]
+can fd 1m 5m
+len all
+rate 2000
+count 4000
+
+[every length, FD 125k without rate switch]
+can fd 125k 5m
+len all
+frame fd
+rate 200
+count 400
+
+[every length, FD 250k without rate switch]
+can fd 250k 5m
+len all
+frame fd
+rate 400
+count 800
+
+[every length, FD 500k without rate switch]
+can fd 500k 5m
+len all
+frame fd
+rate 800
+count 1600
+
+[every length, FD 1m without rate switch]
+can fd 1m 5m
+len all
+frame fd
+rate 1200
+count 2400
+
+[every length, classic 125k]
+can classic 125k
+len all
+rate 700
+count 1400
+
+[every length, classic 250k]
+can classic 250k
+len all
+rate 1200
+count 2400
+
+[every length, classic 500k]
+can classic 500k
+len all
+rate 1600
+count 3200
+
+[every length, classic 1m]
+can classic 1m
+len all
+rate 2000
+count 4000
+
+[12 bytes back to back]
+can fd 1m 5m
+len 12
+data random
+burst 200 2ms
+count 10000
+
+[16 bytes back to back]
+can fd 1m 5m
+len 16
+data random
+burst 200 2ms
+count 10000
+
+[20 bytes back to back]
+can fd 1m 5m
+len 20
+data random
+burst 200 2ms
+count 10000
+
+[24 bytes back to back]
+can fd 1m 5m
+len 24
+data random
+burst 200 2ms
+count 10000
+
+[32 bytes back to back]
+can fd 1m 5m
+len 32
+data random
+burst 200 2ms
+count 10000
+
+[48 bytes back to back]
+can fd 1m 5m
+len 48
+data random
+burst 200 2ms
+count 10000

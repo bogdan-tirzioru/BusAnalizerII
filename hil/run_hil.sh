@@ -53,7 +53,7 @@ HIL_CAN_SUITE="${HIL_CAN_SUITE:-smoke}"
 HIL_CAN_CHANNELS="${HIL_CAN_CHANNELS:-both}"
 if [[ "$HIL_PROFILE" == can_suite ]]; then
   HIL_CANGEN_CMDS=""      # the suite configures the generator itself
-  HIL_SECONDS=1200        # upper limit; the capture ends with the suite
+  HIL_SECONDS=2700        # upper limit; the capture ends with the suite
 fi
 
 rules="$here/expect/${HIL_PROFILE}.rules"
