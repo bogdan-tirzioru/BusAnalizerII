@@ -345,9 +345,13 @@ def ranges(numbers):
 
 
 def bus_settings(plan):
-    bus = ["type", "can", "bitrate", str(plan.bitrate), "sample-point", "0.875"]
+    # The jump width is as long as the last part of the bit, as in the generator.
+    # Linux takes half of it. One clock is 12.5 ns at 1 Mbit/s and 500 kbit/s.
+    bus = ["type", "can", "bitrate", str(plan.bitrate), "sample-point", "0.875",
+           "sjw", "10" if plan.bitrate == 1000000 else "20"]
     if plan.fd:
-        bus += ["dbitrate", str(plan.dbitrate), "dsample-point",
+        bus += ["dsjw", "3" if plan.dbitrate == 5000000 else "4",
+                "dbitrate", str(plan.dbitrate), "dsample-point",
                 DATA_SAMPLE_POINT.get(plan.dbitrate, "0.8")]
     return bus + ["fd", "on" if plan.fd else "off", "listen-only", "on"]
 
