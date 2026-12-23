@@ -141,7 +141,7 @@ ADM3055E pins: VCC (3) = +5V, VIO (4) = +3V3, so logic levels are 3.3 V, OK. SIL
 | 21 | PF7 | FD2_CANTX | U2.1 TXD | FDCAN3_TX | AF2, LOW | OK (PF7 = FDCAN3_TX) |
 | 22 | PF8 | FD2_STBM | U2.8 STB, R28 3.3 kΩ to +3V3 | GPIO_Output FD2_STBM | Output PP, set low at init | OK |
 
-U2 VCC (3) = +5V, pin 5 (VIO in the schematic) = +3V3. That only works if the fitted part has a VIO pin. **HW-014.**
+U2 VCC (3) = +5V, pin 5 (VIO in the schematic) = +3V3. That only works if the fitted part has a VIO pin. Board #1 has a TJA1044GT/3, which has one (2026-12-23). **HW-014.**
 
 FDCAN errata (ES0491 §2.19): edge filtering can desync on FD frames (2.19.1, keep EFBI off), Tx FIFO order can invert (2.19.2), DAR retransmit failure (2.19.3). These are firmware items, not pin items.
 
