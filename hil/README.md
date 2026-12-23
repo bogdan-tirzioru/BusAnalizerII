@@ -209,6 +209,23 @@ second CAN port saw a problem too, so BA2 is not to blame.
 `traffic.c`. `python3 hil/test_can_plan.py [<test_traffic binary>]` checks this
 and the suite runner on any PC.
 
+## HyperRAM buffer tests
+
+What they test is in [docs/HYPERRAM_BUFFERS.md](../docs/HYPERRAM_BUFFERS.md).
+
+| Profile | `FIRMWARE_DEFINES` | Other settings | Checks |
+| --- | --- | --- | --- |
+| `usb_buffer` | `BA2_TEST_USB_STALL_MS=3000` | `HIL_CANGEN_CMDS` = `can fd 1m 5m`, `100`; `HIL_USB_SECONDS` 25 or more, `HIL_SECONDS` 10 more | USB stops for 3 s in every 10 s; Linux must still get every frame |
+| `trigger` | none | none, the test sets up the generator | records around a bus error, an ID and a request from the PC, every frame and time stamp |
+| `sd_log` | `BA2_SD_LOG_WITH_USB=1` | as `usb_buffer`; a FAT32 card in the board | SD card writing at full load without loss, USB beside it without loss |
+
+`trigger` reads the recording over USB, which needs a second udev rule once:
+
+```
+sudo cp hil/udev/99-busanalizer-usb.rules /etc/udev/rules.d/
+sudo udevadm control --reload && sudo udevadm trigger --subsystem-match=usb
+```
+
 ## Running by hand
 
 ```bash

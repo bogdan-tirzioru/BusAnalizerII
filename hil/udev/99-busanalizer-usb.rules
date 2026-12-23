@@ -1,0 +1,5 @@
+# Lets members of plugdev (and so Jenkins on the rig) read BusAnalizerII's
+# trigger recordings with tools/ba2_capture.py. Install:
+#   sudo cp hil/udev/99-busanalizer-usb.rules /etc/udev/rules.d/
+#   sudo udevadm control --reload && sudo udevadm trigger --subsystem-match=usb
+SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="1209", ATTR{idProduct}=="2323", GROUP="plugdev", MODE="0660"

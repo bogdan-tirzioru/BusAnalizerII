@@ -105,8 +105,7 @@ void Error_Handler(void);
  * clock, same time quanta). Default 1 Mbit/s nominal, 5 Mbit/s data: set the
  * generator with "can fd 1m 5m". Nominal: 500000 or 1000000.
  * Data: 2000000 or 5000000. 5 Mbit/s lost 0.1-0.3 % of frames on
- * Rev B #1 on 2026-12-21 but none in 10 runs on 2026-12-22 (cause not
- * found, see docs/HW_ISSUES.md HW-016); 2000000U is the fallback.
+ * Rev B #1 while the HyperRAM was in use, see docs/HW_ISSUES.md HW-016.
  * The controller runs in FD+BRS format, so it also receives classic
  * frames at the nominal rate (generator "can classic 1m" / "500k").
  */
@@ -152,7 +151,7 @@ void Error_Handler(void);
  *         (can0 = J4, can1 = J5), receive-only, listen-only. The host sets
  *         the bit rates ("ip link set canX type can ... listen-only on") and
  *         starts each channel; BA2_CAN_*_BITRATE above are then unused.
- *         HyperRAM capture is off in this mode: USB drains the SRAM queue.
+ *         The HyperRAM then holds the buffers of can_buffers.h.
  * CDC:    the CubeMX-generated CDC echo (2026-12-21 bring-up); CAN starts at
  *         boot with the bit rates above and is captured to HyperRAM.
  */
@@ -164,6 +163,58 @@ void Error_Handler(void);
 /* 1 when the USB host (gs_usb) owns CAN bit timing and start/stop. */
 #define BA2_CAN_HOST_CONTROLLED \
     (BA2_ENABLE_CAN && BA2_ENABLE_USB && (BA2_USB_CLASS == BA2_USB_CLASS_GS_USB))
+
+/* HyperRAM as USB buffer, trigger recording and SD card buffer, see
+ * can_buffers.h. Only in the gs_usb build. */
+#ifndef BA2_HYPERRAM_BUFFERS
+#define BA2_HYPERRAM_BUFFERS \
+    (BA2_CAN_HOST_CONTROLLED && BA2_ENABLE_HYPERRAM)
+#endif
+/* Trigger after power-up: 1 = bus errors, 0 = off, 2 = record without ever
+ * triggering (test: HyperRAM writes all the time). */
+#ifndef BA2_TRIGGER_AT_BOOT
+#define BA2_TRIGGER_AT_BOOT      1
+#endif
+/*
+ * Slew rate of the HyperRAM pins, 0 (slow) to 3 (fastest, CubeMX setting).
+ * Fast edges disturb CAN reception on Rev B #1 (HW-016): only 0 lost no
+ * frames at 1M/5M. The clock is slower with it, because the MCU's slow pins
+ * are only specified up to 12 to 16 MHz (DS13312 table 57).
+ */
+#ifndef BA2_HYPERRAM_PIN_SPEED
+#define BA2_HYPERRAM_PIN_SPEED   0
+#endif
+/* Output drivers of the HyperRAM chip, CR0 bits 14:12: 1 = 115 ohm (weakest),
+ * 2 = 67, 3 = 46, 0 = chip default, 34 ohm. Reading with the default disturbs
+ * CAN (HW-016). Needs BA2_HYPERRAM_DQS_DELAY; run BA2_HYPERRAM_FULL_TEST after
+ * a change. */
+#ifndef BA2_HYPERRAM_DRIVE
+#define BA2_HYPERRAM_DRIVE       1
+#endif
+/* Delay of the HyperRAM's data strobe RWDS in steps of about 5.5 ns, 0 = none.
+ * It must land near the middle of a data bit: 38 ns at divider 20 (3 steps),
+ * 21 ns at divider 11 (2 steps). */
+#ifndef BA2_HYPERRAM_DQS_DELAY
+#define BA2_HYPERRAM_DQS_DELAY   3
+#endif
+/* HyperRAM clock = 264 MHz / this. 20 = 13.2 MHz, 11 = 24 MHz (CubeMX). */
+#ifndef BA2_HYPERRAM_CLOCK_DIVIDER
+#define BA2_HYPERRAM_CLOCK_DIVIDER 20
+#endif
+/* 1 = log to the SD card while a PC uses the channels too. */
+#ifndef BA2_SD_LOG_WITH_USB
+#define BA2_SD_LOG_WITH_USB      0
+#endif
+/* Test only: read the HyperRAM all the time, to see whether that disturbs CAN
+ * reception. */
+#ifndef BA2_TEST_HYPERRAM_READS
+#define BA2_TEST_HYPERRAM_READS  0
+#endif
+/* Test only: stop sending to USB for this long in every 10 s, as if the PC
+ * were busy. 0 = off. */
+#ifndef BA2_TEST_USB_STALL_MS
+#define BA2_TEST_USB_STALL_MS    0
+#endif
 
 /*
  * Protocol v0.1 self-test is kept in the project for regression testing,

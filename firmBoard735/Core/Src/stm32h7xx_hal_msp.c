@@ -300,6 +300,25 @@ void HAL_OSPI_MspInit(OSPI_HandleTypeDef* hospi)
     HAL_GPIO_Init(GPIOE, &GPIO_InitStruct);
 
     /* USER CODE BEGIN OCTOSPI1_MspInit 1 */
+    {
+      /* Slew rate of all HyperRAM pins, see BA2_HYPERRAM_PIN_SPEED. */
+      static const struct
+      {
+        GPIO_TypeDef *port;
+        uint8_t pin;
+      } pins[] =
+      {
+        { GPIOA, 1U }, { GPIOA, 2U }, { GPIOC, 1U }, { GPIOC, 5U },
+        { GPIOE, 2U }, { GPIOE, 8U }, { GPIOE, 9U }, { GPIOE, 10U },
+        { GPIOE, 11U }, { GPIOF, 9U }, { GPIOF, 10U }
+      };
+
+      for (uint32_t i = 0U; i < (sizeof(pins) / sizeof(pins[0])); i++)
+      {
+        MODIFY_REG(pins[i].port->OSPEEDR, 3UL << (2U * pins[i].pin),
+                   (uint32_t)BA2_HYPERRAM_PIN_SPEED << (2U * pins[i].pin));
+      }
+    }
 
     /* USER CODE END OCTOSPI1_MspInit 1 */
 
