@@ -251,6 +251,7 @@ error-generation requirement accordingly.
 - [`schematic.PDF`](schematic.PDF): checked-in schematic.
 - [`docs/`](docs/): host protocol and future hardware checklist.
 - [`docs/SAVVYCAN.md`](docs/SAVVYCAN.md): how to view BA2 traffic in SavvyCAN.
+- [`docs/FEATURE_LIST.md`](docs/FEATURE_LIST.md): wanted features, their order and what the board can do.
 - [`AN/`](AN/): reference material.
 - [`samplescode/`](samplescode/): USB3300 reference/sample code, not the active application.
 - [`tools/`](tools/): PC tool for trigger recordings and SD card logs.
