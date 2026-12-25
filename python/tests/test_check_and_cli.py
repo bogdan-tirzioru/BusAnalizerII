@@ -30,6 +30,11 @@ def test_compare_finds_every_kind_of_fault():
     assert len(compare("x", frames, [Frame(1, b"\1"), *frames[1:]])) == 2
 
 
+def test_two_senders_never_use_the_same_id():
+    j4, j5 = ({f.id for f in make_frames(name, 2000, True)} for name in ("J4", "J5"))
+    assert not j4 & j5
+
+
 def test_devices(capsys):
     assert run(capsys, "devices") == (0, [{
         "serial": "virtual", "interface": "virtual", "channels": {"J4": "J4", "J5": "J5"},

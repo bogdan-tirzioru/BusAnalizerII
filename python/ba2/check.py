@@ -42,12 +42,13 @@ class Result:
 
 
 def make_frames(sender: str, count: int, fd: bool) -> list[Frame]:
-    """All kinds of frames, always the same ones for a sender."""
+    """All kinds of frames, always the same ones for a sender. J4 has even IDs and
+    J5 odd ones: two nodes that send the same ID at once destroy each other's frames."""
     rng = random.Random(sender)
     out = []
     for n in range(count):
         extended = rng.random() < 0.5
-        can_id = rng.randrange(0x20000000 if extended else 0x800)
+        can_id = rng.randrange(0x20000000 if extended else 0x800) & ~1 | (sender == "J5")
         if n % 16 == 15:
             out.append(Frame(can_id, extended=extended, remote=True))
             continue
