@@ -12,6 +12,9 @@ defines="$(printf '%s\n' "${FIRMWARE_DEFINES:-}" | tr -d '\r' | sed 's/^[[:space
 if [[ "${HIL_PROFILE:-}" == hyperram_full && "$defines" != *BA2_HYPERRAM_FULL_TEST=* ]]; then
   defines+="${defines:+$'\n'}BA2_HYPERRAM_FULL_TEST=1"
 fi
+if [[ "${HIL_PROFILE:-}" == can_tx && "$defines" != *BA2_ENABLE_CAN_TX=* ]]; then
+  defines+="${defines:+$'\n'}BA2_ENABLE_CAN_TX=1"
+fi
 
 rm -f "$header"
 [[ -n "$defines" ]] || { echo "Firmware switches: defaults from main.h"; exit 0; }

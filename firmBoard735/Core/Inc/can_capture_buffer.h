@@ -33,6 +33,8 @@ enum
   CAN_FRAME_FLAG_ESI       = (1U << 4),
   /* Set for logical CAN channel 2 (FDCAN3); clear for channel 1 (FDCAN1). */
   CAN_FRAME_FLAG_CHANNEL_2 = (1U << 5),
+  /* Sent by BA2 itself (can_tx.h). */
+  CAN_FRAME_FLAG_TX        = (1U << 6),
   /* Not a CAN frame but a CAN_EventRecord (can_buffers.h). */
   CAN_FRAME_FLAG_EVENT     = (1U << 7)
 };

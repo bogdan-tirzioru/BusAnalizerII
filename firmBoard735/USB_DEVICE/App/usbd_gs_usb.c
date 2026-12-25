@@ -17,10 +17,18 @@
 #include "usbd_ctlreq.h"
 #include "usbd_ioreq.h"
 
+#include <stddef.h>
 #include <string.h>
 
 #define GS_USB_CTRL_BUFFER_SIZE 72U
 #define GS_USB_DIR_IN           0x80U
+/* bMaxPower in 2 mA. Sending, the transceiver of J5 alone takes 150 to 200 mA
+ * (ADM3055E at 5 Mbit/s). */
+#if BA2_CAN_TX
+#define GS_USB_MAX_POWER        0xFAU
+#else
+#define GS_USB_MAX_POWER        0x32U
+#endif
 
 typedef struct
 {
@@ -35,6 +43,9 @@ typedef struct
   uint8_t pending_channel;
   uint8_t pending_valid;
   uint16_t pending_length;
+#if BA2_CAN_TX
+  volatile uint32_t held_length;   /* frame waits in gs_rx_buffer, 0 = none */
+#endif
 } USBD_GS_USB_HandleTypeDef;
 
 static uint8_t USBD_GS_USB_Init(USBD_HandleTypeDef *pdev, uint8_t cfgidx);
@@ -50,7 +61,7 @@ static uint8_t *USBD_GS_USB_GetOtherSpeedCfgDesc(uint16_t *length);
 static uint8_t *USBD_GS_USB_GetDeviceQualifierDesc(uint16_t *length);
 
 static USBD_GS_USB_HandleTypeDef gs_handle;
-__ALIGN_BEGIN static uint8_t gs_rx_buffer[GS_USB_HOST_FRAME_SIZE] __ALIGN_END;
+__ALIGN_BEGIN static uint8_t gs_rx_buffer[GS_USB_HS_MAX_PACKET_SIZE] __ALIGN_END;
 __ALIGN_BEGIN static uint8_t gs_ctrl_buffer[GS_USB_CTRL_BUFFER_SIZE] __ALIGN_END;
 
 _Static_assert(sizeof(GS_USB_DeviceConfig) == 12U,
@@ -104,7 +115,7 @@ USBD_ClassTypeDef USBD_GS_USB =
 __ALIGN_BEGIN static uint8_t USBD_GS_USB_FSCfgDesc[GS_USB_CFG_DESC_SIZE] __ALIGN_END =
 {
   0x09U, USB_DESC_TYPE_CONFIGURATION, GS_USB_CFG_DESC_SIZE, 0x00U,
-  GS_USB_INTERFACES, 0x01U, 0x00U, 0x80U, 0x32U,
+  GS_USB_INTERFACES, 0x01U, 0x00U, 0x80U, GS_USB_MAX_POWER,
 
   0x09U, USB_DESC_TYPE_INTERFACE, 0x00U, 0x00U,
   0x02U, 0xFFU, 0x00U, 0x00U, 0x00U,
@@ -120,7 +131,7 @@ __ALIGN_BEGIN static uint8_t USBD_GS_USB_FSCfgDesc[GS_USB_CFG_DESC_SIZE] __ALIGN
 __ALIGN_BEGIN static uint8_t USBD_GS_USB_HSCfgDesc[GS_USB_CFG_DESC_SIZE] __ALIGN_END =
 {
   0x09U, USB_DESC_TYPE_CONFIGURATION, GS_USB_CFG_DESC_SIZE, 0x00U,
-  GS_USB_INTERFACES, 0x01U, 0x00U, 0x80U, 0x32U,
+  GS_USB_INTERFACES, 0x01U, 0x00U, 0x80U, GS_USB_MAX_POWER,
 
   0x09U, USB_DESC_TYPE_INTERFACE, 0x00U, 0x00U,
   0x02U, 0xFFU, 0x00U, 0x00U, 0x00U,
@@ -431,9 +442,22 @@ static uint8_t USBD_GS_USB_EP0_RxReady(USBD_HandleTypeDef *pdev)
   }
 
   /* Bit timing and mode: applied by GS_USB_App_Task() in the main loop. */
-  return GS_USB_App_QueueControl(request, channel, gs_ctrl_buffer,
-                                 gs_handle.pending_length) ?
-         (uint8_t)USBD_OK : (uint8_t)USBD_FAIL;
+  if (!GS_USB_App_QueueControl(request, channel, gs_ctrl_buffer,
+                               gs_handle.pending_length))
+  {
+    return (uint8_t)USBD_FAIL;
+  }
+#if BA2_CAN_TX
+  /* A frame that still waits was meant for the channel as it was before. */
+  if ((request == GS_USB_BREQ_MODE) && (gs_handle.held_length != 0U) &&
+      (gs_rx_buffer[offsetof(GS_USB_HostFrame, channel)] == channel))
+  {
+    gs_handle.held_length = 0U;
+    (void)USBD_LL_PrepareReceive(pdev, GS_USB_OUT_EP,
+                                 gs_rx_buffer, sizeof(gs_rx_buffer));
+  }
+#endif
+  return (uint8_t)USBD_OK;
 }
 
 static uint8_t USBD_GS_USB_DataIn(USBD_HandleTypeDef *pdev, uint8_t epnum)
@@ -487,7 +511,18 @@ static uint8_t USBD_GS_USB_DataOut(USBD_HandleTypeDef *pdev, uint8_t epnum)
     return (uint8_t)USBD_FAIL;
   }
 
-  /* RX-only analyzer: SocketCAN does not TX in listen-only mode. */
+#if BA2_CAN_TX
+  {
+    uint32_t length = USBD_LL_GetRxDataSize(pdev, epnum);
+
+    if (!GS_USB_App_FrameReceived(gs_rx_buffer, length))
+    {
+      gs_handle.held_length = length;
+      return (uint8_t)USBD_OK;
+    }
+  }
+#endif
+  /* Without BA2_ENABLE_CAN_TX a frame from the PC is ignored. */
   (void)USBD_LL_PrepareReceive(pdev, GS_USB_OUT_EP,
                                gs_rx_buffer, sizeof(gs_rx_buffer));
   return (uint8_t)USBD_OK;
@@ -598,6 +633,31 @@ uint8_t USBD_GS_USB_SendRecords(USBD_HandleTypeDef *pdev,
   gs_handle.records_busy = 1U;
   return (uint8_t)USBD_LL_Transmit(pdev, GS_USB_RECORDS_EP, buffer, length);
 }
+
+#if BA2_CAN_TX
+void USBD_GS_USB_RetryOut(USBD_HandleTypeDef *pdev)
+{
+  uint32_t primask;
+
+  if (gs_handle.held_length == 0U)
+  {
+    return;
+  }
+  primask = __get_PRIMASK();
+  __disable_irq();
+  if ((gs_handle.held_length != 0U) &&
+      GS_USB_App_FrameReceived(gs_rx_buffer, gs_handle.held_length))
+  {
+    gs_handle.held_length = 0U;
+    (void)USBD_LL_PrepareReceive(pdev, GS_USB_OUT_EP,
+                                 gs_rx_buffer, sizeof(gs_rx_buffer));
+  }
+  if (primask == 0U)
+  {
+    __enable_irq();
+  }
+}
+#endif
 
 uint8_t USBD_GS_USB_TxSlotsAvailable(USBD_HandleTypeDef *pdev)
 {

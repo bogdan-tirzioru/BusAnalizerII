@@ -12,6 +12,8 @@
  * Linux names them canN in probe order (can0, can1 when only BA2 is plugged).
  */
 
+#include "main.h"
+
 #include <stdbool.h>
 #include <stdint.h>
 
@@ -26,5 +28,9 @@ uint8_t GS_USB_App_ChannelCount(void);
 bool GS_USB_App_QueueControl(uint8_t request, uint8_t channel,
                              const uint8_t *data, uint16_t length);
 void GS_USB_App_RequestStopAll(void);
+#if BA2_CAN_TX
+/* A frame of the PC. False: no room now, offer it again later. */
+bool GS_USB_App_FrameReceived(const uint8_t *data, uint32_t length);
+#endif
 
 #endif
