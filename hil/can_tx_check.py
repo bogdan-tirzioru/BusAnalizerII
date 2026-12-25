@@ -50,12 +50,17 @@ QUIET_SECONDS = 3.0      # no frame for this long: the run is over
 
 
 def make_frames(channel, count, fd):
-    """The frames one channel sends. Always the same ones."""
+    """The frames one channel sends. Always the same ones.
+
+    J4 has the even IDs and J5 the odd ones. Two nodes must never send
+    different frames with the same ID: they collide after the arbitration,
+    repeat together and end in bus-off.
+    """
     rng = random.Random(channel)
     out = []
     for n in range(count):
         ext = rng.random() < 0.5
-        can_id = rng.randrange(0x20000000 if ext else 0x800)
+        can_id = rng.randrange(0x20000000 if ext else 0x800) & ~1 | channel
         kind = rng.choice(("classic", "brs", "brs", "fd") if fd else ("classic",))
         if n % 16 == 15:
             kind = "remote"

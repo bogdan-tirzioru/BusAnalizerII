@@ -49,6 +49,8 @@ def run(senders, fd, spoil=None):
 for fd in (False, True):
     frames = tx.make_frames(0, 500, fd)
     assert frames == tx.make_frames(0, 500, fd) != tx.make_frames(1, 500, fd)
+    j4, j5 = ({(f.id, f.ext) for f in tx.make_frames(c, 4000, fd)} for c in (0, 1))
+    assert not j4 & j5          # a shared ID would collide on the bus
     assert {f.kind for f in frames} == ({"classic", "remote", "fd", "brs"} if fd
                                        else {"classic", "remote"})
     for f in frames:
