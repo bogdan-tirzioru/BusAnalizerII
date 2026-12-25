@@ -256,5 +256,5 @@ The Jenkinsfile also has `disableConcurrentBuilds()`.
 
 Rules live in `hil/expect/<profile>.rules`; see the top of `check_log.py` for
 the syntax (`require`, `forbid`, `order`, `min_last`, `max_last`, `max_all`,
-`include`, `stop`). A new profile needs only a new `.rules` file and its name
+`start`, `include`, `stop`). A new profile needs only a new `.rules` file and its name
 added to `HIL_PROFILE` in the Jenkinsfile.

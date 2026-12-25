@@ -1,5 +1,7 @@
 # Console checks for the can_tx profile: firmware with BA2_ENABLE_CAN_TX=1.
 # The frames themselves are checked from Linux by hil/can_tx_check.py.
+# The capture starts before the reset, so it holds counters of the run before.
+start    USB: starting HS/ULPI initialization
 order    USB: starting HS/ULPI initialization
 order    USB: class gs_usb \(SocketCAN\)
 order    USB: HS/ULPI initialization complete
