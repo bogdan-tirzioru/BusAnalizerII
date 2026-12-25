@@ -4,9 +4,9 @@ Tests that send and receive CAN and CAN FD through BA2, with signal names from
 DBC and ARXML files (F19, F32). The same script runs on Linux and Windows, by
 hand and in Jenkins.
 
-State: 2026-12-25. On Linux, direct USB (`interface="usb"`) passed on the board: 88,000
-frames between J4 and J5, none lost or wrong. **The normal way through `can0`/`can1` and
-Windows have not run with the board yet.**
+State: 2026-12-25. Passed on the board on Linux, through `can0`/`can1` and by direct USB
+(`interface="usb"`): 88,000 frames each between J4 and J5, none lost or wrong. **Windows has
+not run with the board yet.**
 
 | | Linux | Windows |
 | --- | --- | --- |
@@ -86,8 +86,10 @@ Good to know:
 - **Values are compared as sent.** With 0.25 rpm per bit, 1000.3 fits 1000.25.
 - **Without an acknowledge** BA2 repeats a frame until the channel is closed, so it
   can still go out after `NotAcknowledged`.
-- **Closing** takes BA2 off the bus on Linux too, unless the interface was already
-  up with the same settings.
+- **Closing** takes BA2 off the bus. On Linux it stays on when the interface was
+  already up with the same settings, or when another program still uses it.
+- **Several programs** can use a channel at once on Linux, with the same settings.
+  Other settings are refused while a program uses it.
 - **Times** come from the clock of the PC, not from BA2 (F10).
 - All errors are `ba2.Ba2Error`. Everything else of python-can is at `channel.bus`.
 

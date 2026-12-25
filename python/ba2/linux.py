@@ -15,6 +15,7 @@ from .errors import Ba2Error
 from .timing import Timing
 
 SYS_NET = "/sys/class/net"
+PROC_CAN = "/proc/net/can"
 PRODUCT = "BusAnalyzerII gs_usb"
 ARPHRD_CAN = "280"
 HINT = ("Is it plugged in, and is the driver loaded (sudo modprobe gs_usb)? A program that opened "
@@ -64,6 +65,13 @@ def _link(name: str) -> dict:
         return {}
 
 
+def _in_use(name: str) -> bool:
+    """Whether a program receives from this interface."""
+    return any(line.split()[:1] == [name]
+               for path in glob.glob(os.path.join(PROC_CAN, "rcvlist_*"))
+               for line in _read(path).splitlines())
+
+
 def _set(name: str, commands: list[list[str]]) -> None:
     ip = _ip_command()
     for c in commands:
@@ -85,13 +93,18 @@ def open_bus(name: str, timing: Timing, listen_only: bool
     info = link.get("linkinfo", {}).get("info_data", {})
     down = ["link", "set", "dev", name, "down"]
     on_close = None
-    if "UP" not in link.get("flags", ()) or not timing.is_set(info, listen_only):
+    up = "UP" in link.get("flags", ())
+    if not up or not timing.is_set(info, listen_only):
+        if up and _in_use(name):
+            raise Ba2Error(f"{name} is in use with other settings. Close the other program, or "
+                           "use the same bit rates and listen_only")
         _set(name, [down, ["link", "set", "dev", name, "type", "can",
                            *timing.ip_arguments(listen_only)],
                     ["link", "set", "dev", name, "up"]])
 
         def on_close() -> None:      # BA2 leaves the bus and drops unsent frames
-            _set(name, [down])
+            if not _in_use(name):
+                _set(name, [down])
     try:
         bus = can.Bus(interface="socketcan", channel=name, fd=timing.fd,
                       receive_own_messages=True)

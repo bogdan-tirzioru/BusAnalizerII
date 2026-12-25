@@ -52,6 +52,7 @@ def pc(tmp_path, monkeypatch):
     (net / "eth0").mkdir()
     (net / "eth0" / "type").write_text("1\n")
     monkeypatch.setattr(linux, "SYS_NET", str(net))
+    monkeypatch.setattr(linux, "PROC_CAN", str(tmp_path))
 
     ip = tmp_path / "ip"
     ip.write_text(IP.format(python=sys.executable))
@@ -73,6 +74,12 @@ def pc(tmp_path, monkeypatch):
         add_ba2 = staticmethod(add)
         buses = opened
         set_state = staticmethod(lambda **k: (tmp_path / "state").write_text(json.dumps(k)))
+
+        @staticmethod
+        def set_user(name):
+            (tmp_path / "rcvlist_all").write_text(
+                "\nreceive list 'rx_all':\n  device   can_id   can_mask  function  userdata\n"
+                f"   {name}     000    00000000  00000000  00000000  0  raw\n")
 
         @staticmethod
         def commands():
@@ -107,6 +114,19 @@ def test_leaves_the_right_settings_alone(pc):
     assert pc.commands() == []
     ba2.open("J4").close()              # listen-only is not what we want now
     assert len(pc.commands()) == 4
+
+
+def test_other_programs_are_not_cut_off(pc):
+    pc.set_user("can3")
+    pc.set_state(flags=["UP"])
+    with pytest.raises(Ba2Error, match="can3 is in use with other settings"):
+        ba2.open("J4")
+    assert pc.commands() == []
+    pc.set_state(flags=[])
+    ba2.open("J4").close()                  # the other program still reads
+    assert pc.commands()[-1] == "link set dev can3 up"
+    ba2.open("J5").close()                  # nobody else here
+    assert pc.commands()[-1] == "link set dev can2 down"
 
 
 def test_says_what_to_do_without_rights(pc, monkeypatch):
@@ -146,7 +166,9 @@ def test_real_socketcan():
     def channel(name):
         return Channel(can.Bus(interface="socketcan", channel="vcan0", fd=True,
                                receive_own_messages=True), name, fd=True)
+    assert not linux._in_use("vcan0")
     with channel("J4") as j4, channel("J5") as j5:
+        assert linux._in_use("vcan0")
         frames = make_frames("J4", 2000, True)
         assert compare("confirmed", frames, j4.send_all(frames)) == []
         assert compare("received", frames, [j5.receive() for _ in frames]) == []
