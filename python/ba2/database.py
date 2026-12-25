@@ -63,7 +63,7 @@ class Database:
         _no_container(message)
         given = dict(signals or {})
         for s in given:
-            _signal(message, s)
+            signal_of(message, s)
         values = {}
         for s in message.signals:
             value = given.get(s.name)
@@ -74,7 +74,7 @@ class Database:
         try:
             for s, value in given.items():
                 if isinstance(value, str):
-                    _raw(message, s, value)
+                    raw_value(message, s, value)
             used = message.gather_signals(values)
             unused = [s for s in given if s not in used]
             if unused:
@@ -110,7 +110,7 @@ class Database:
         message = self.find(frame.id, frame.extended)
         out = []
         for name, value in expected.items():
-            want = _raw(message, name, value)
+            want = raw_value(message, name, value)
             if name not in raw:
                 out.append(f"{name} is not in this frame (multiplexed)")
             elif not (raw[name] == want or
@@ -121,7 +121,7 @@ class Database:
     def check_names(self, message_name: str, signals: Iterable[str]) -> None:
         message = self.message(message_name)
         for s in signals:
-            _signal(message, s)
+            signal_of(message, s)
 
     def _raw_values(self, frame: Frame) -> dict[str, float]:
         message = self.find(frame.id, frame.extended)
@@ -144,12 +144,13 @@ def _pick(items: Mapping, name: str, what: str):
     raise Ba2Error(f"{what} {name} is not in the database{hint}")
 
 
-def _signal(message, name: str):
+def signal_of(message, name: str):
     return _pick({s.name: s for s in message.signals}, name, f"{message.name}: signal")
 
 
-def _raw(message, name: str, value):
-    signal = _signal(message, name)
+def raw_value(message, name: str, value):
+    """The number on the bus for a physical value or a name."""
+    signal = signal_of(message, name)
     try:
         return signal.conversion.scaled_to_raw(value)
     except (KeyError, TypeError, ValueError) as e:
