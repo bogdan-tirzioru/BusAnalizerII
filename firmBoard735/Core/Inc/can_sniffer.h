@@ -59,9 +59,20 @@ void CAN_Sniffer_StopAll(void);
 /* Starts all channels with the BA2_CAN_*_BITRATE bit rates (no PC). */
 bool CAN_Sniffer_StartDefault(void);
 
-/* Microseconds since power-up. TIM3 counts them and gives every received
- * frame its 16-bit time stamp in hardware. */
+/* Microseconds since power-up. TIM3 counts them and gives every received and
+ * sent frame its 16-bit time stamp in hardware, at the start of the frame.
+ * StartTime() comes once, before the first interrupt that uses GetTimeUs(). */
+void CAN_Sniffer_StartTime(void);
 uint64_t CAN_Sniffer_GetTimeUs(void);
+
+/* Full time (low 32 bits) of a 16-bit time stamp: the last moment with these
+ * bits that is not after `latest`. Right if it is at most 65 ms older. */
+static inline uint32_t CAN_Sniffer_FullTime(uint16_t timestamp, uint32_t latest)
+{
+  return latest - (uint16_t)((uint16_t)latest - timestamp);
+}
+/* A frame record comes at most this long after the event record before it. */
+#define CAN_SNIFFER_MARKER_US 20000U
 
 /* Event records in the capture queue, see can_buffers.h. */
 void CAN_Sniffer_FillEvent(CAN_EventRecord *event, uint32_t type,

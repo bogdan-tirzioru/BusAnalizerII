@@ -57,7 +57,11 @@ static volatile uint8_t stop_all_requested;
 static volatile uint32_t stop_all_sessions[GS_APP_CHANNELS];
 #endif
 
-__ALIGN_BEGIN static GS_USB_HostFrame tx_frames[2] __ALIGN_END;
+__ALIGN_BEGIN static GS_USB_TimedHostFrame tx_frames[2] __ALIGN_END;
+#if GS_USB_FRAME_TIMES
+/* The PC wants the time behind each frame of this channel. */
+static bool send_times[GS_APP_CHANNELS];
+#endif
 static uint8_t tx_fill_index;
 static uint32_t last_log_ms;
 static uint32_t last_logged_frames[GS_APP_CHANNELS];
@@ -255,6 +259,10 @@ static void GS_App_ApplyControl(const GS_App_Control *ctrl)
                      (unsigned)ctrl->channel, name);
       return;
     }
+#if GS_USB_FRAME_TIMES
+    send_times[ctrl->channel] =
+        (mode.flags & GS_CAN_MODE_HW_TIMESTAMP) != 0U;
+#endif
     ok = CAN_Sniffer_StartChannelHost(
         sniffer_channel, (mode.flags & GS_CAN_MODE_FD) != 0U,
         (mode.flags & GS_CAN_MODE_LISTEN_ONLY) != 0U);
@@ -460,6 +468,20 @@ static const CAN_SnifferFrame *GS_App_NextFrame(uint32_t *echo_id)
 #endif
 }
 
+#if GS_USB_FRAME_TIMES
+/* Start of the frame that GS_App_NextFrame() has just returned, in us. */
+static uint32_t GS_App_FrameTime(const CAN_SnifferFrame *frame)
+{
+#if BA2_CAN_TX
+  if ((frame->flags & CAN_FRAME_FLAG_TX) != 0U)
+  {
+    return CAN_Tx_PeekEcho()->time_us;
+  }
+#endif
+  return CAN_Buffers_UsbTime(frame);
+}
+#endif
+
 static void GS_App_ReleaseFrame(const CAN_SnifferFrame *frame)
 {
 #if BA2_CAN_TX
@@ -533,7 +555,7 @@ void GS_USB_App_Task(void)
   while ((USBD_GS_USB_TxSlotsAvailable(&hUsbDeviceHS) != 0U) &&
          ((frame = GS_App_NextFrame(&echo_id)) != NULL))
   {
-    GS_USB_HostFrame *tx_frame = &tx_frames[tx_fill_index];
+    GS_USB_HostFrame *tx_frame = &tx_frames[tx_fill_index].frame;
     uint32_t usb_length = GS_USB_CLASSIC_HOST_FRAME_SIZE;
 
     tx_frame->echo_id = echo_id;
@@ -568,6 +590,16 @@ void GS_USB_App_Task(void)
     {
       (void)memset(tx_frame->data, 0, 8U);
     }
+
+#if GS_USB_FRAME_TIMES
+    if ((tx_frame->channel < GS_APP_CHANNELS) && send_times[tx_frame->channel])
+    {
+      uint32_t time_us = GS_App_FrameTime(frame);
+
+      (void)memcpy((uint8_t *)tx_frame + usb_length, &time_us, sizeof(time_us));
+      usb_length += GS_USB_FRAME_TIME_SIZE;
+    }
+#endif
 
     if (USBD_GS_USB_Transmit(&hUsbDeviceHS,
                              (uint8_t *)tx_frame,

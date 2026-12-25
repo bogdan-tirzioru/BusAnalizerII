@@ -80,6 +80,7 @@ bool CAN_Sniffer_PushEvent(uint32_t type, uint8_t flag, uint32_t psr,
   (void)psr; (void)ecr; (void)count;
   if (slot == NULL) { return false; }
   e.type = type; e.flags = CAN_FRAME_FLAG_EVENT | flag;
+  e.time_us = now_100us * 100ULL;
   memcpy(slot, &e, sizeof(e));
   CAN_CaptureBuffer_CommitPush();
   events++;
@@ -87,10 +88,13 @@ bool CAN_Sniffer_PushEvent(uint32_t type, uint8_t flag, uint32_t psr,
 }
 static void PushFrame(uint32_t id)
 {
+  uint32_t frame_time;
   CAN_SnifferFrame *slot = CAN_CaptureBuffer_BeginPush();
   if (slot == NULL) { CAN_CaptureBuffer_RecordDrop(); next_counter++; return; }
   memset(slot, 0, sizeof(*slot));
   slot->id = id;
+  slot->timestamp = (uint16_t)(now_100us * 100U);
+  frame_time = now_100us * 100U; memcpy(&slot->data[4], &frame_time, 4);
   slot->flags = CAN_FRAME_FLAG_CHANNEL_2;
   memcpy(slot->data, &next_counter, 4);
   next_counter++;
@@ -108,6 +112,7 @@ static void UsbTake(uint32_t frames)
   while ((frames-- != 0U) && ((f = CAN_Buffers_UsbPeek()) != NULL))
   {
     CHECK((f->flags & CAN_FRAME_FLAG_EVENT) == 0U);
+    CHECK(memcmp(&f->data[4], &(uint32_t){ CAN_Buffers_UsbTime(f) }, 4) == 0);
     CHECK((int32_t)(Counter(f) - usb_expected) >= 0);
     usb_missing += Counter(f) - usb_expected;
     usb_expected = Counter(f) + 1U;
@@ -141,13 +146,15 @@ static uint32_t FileCheck(uint32_t first)
 }
 
 /* One step: 1.4 frames per 100 us = 14,000 frames/s, both channels full. */
-static uint32_t fraction;
+static uint32_t fraction, last_marker;
 static void Traffic(void)
 {
+  /* Like can_sniffer.c: again and again until there is room for it. */
+  if (((now_100us - last_marker) >= 200U) &&
+      CAN_Sniffer_PushEvent(CAN_EVENT_TIME, 0U, 0U, 0U, 0U))
+  { last_marker = now_100us; }
   fraction += 14U;
   while (fraction >= 10U) { fraction -= 10U; PushFrame(0x100U); }
-  if ((now_100us % 200U) == 0U)
-  { (void)CAN_Sniffer_PushEvent(CAN_EVENT_TIME, 0U, 0U, 0U, 0U); }
 }
 static void Step(void)
 {
@@ -168,7 +175,7 @@ static void Reset(void)
   waiting = false;
   CAN_Buffers_UsbStart();
   usb_expected = next_counter; usb_got = usb_missing = 0U;
-  file_size = 0U;
+  file_size = 0U; last_marker = now_100us - 200U;
 }
 
 static void TestStalls(uint32_t stall_ms, bool expect_loss)

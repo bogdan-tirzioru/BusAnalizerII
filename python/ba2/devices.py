@@ -94,16 +94,18 @@ def open(connector: str = "J4", *, bitrate: int = 1_000_000,
     if device.can_send is False and not listen_only:
         raise Ba2Error("the firmware of this BA2 can only listen. Open it with listen_only=True, "
                        "or flash firmware that can send (master since 2026-12-25)")
-    name, on_close = device.channels[connector], None
+    name, on_close, exact = device.channels[connector], None, False
     try:
         if device.interface == "virtual":
             bus = can.Bus(interface="virtual", channel="ba2", receive_own_messages=True)
         elif device.interface == "socketcan":
             bus, on_close = linux.open_bus(name, timing, listen_only)
+            exact = linux.has_exact_times(name)
         else:
             bus = usb.open_bus(name, timing, listen_only)
+            exact = usb.has_exact_times(bus)
     except Ba2Error:
         raise
     except (can.CanError, OSError) as e:
         raise Ba2Error(f"can't open {connector} ({name}): {e}") from e
-    return Channel(bus, connector, timing.fd, listen_only, database, on_close)
+    return Channel(bus, connector, timing.fd, listen_only, database, on_close, exact)

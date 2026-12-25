@@ -20,6 +20,10 @@ extern "C" {
 #define GS_USB_CLASSIC_HOST_FRAME_SIZE       20U
 #define GS_USB_FD_HOST_FRAME_SIZE            76U
 #define GS_USB_HOST_FRAME_SIZE               GS_USB_FD_HOST_FRAME_SIZE
+/* Behind the data when the PC has asked for it: when the frame started on the
+ * bus, in us. Without HyperRAM the records don't carry the full time. */
+#define GS_USB_FRAME_TIMES                   BA2_HYPERRAM_BUFFERS
+#define GS_USB_FRAME_TIME_SIZE               4U
 #define GS_USB_CTRL_MAX_SIZE                 72U
 
 enum
@@ -62,9 +66,11 @@ enum
 #define GS_CAN_MODE_LISTEN_ONLY      (1UL << 0)
 /* Loop back, triple sampling, one-shot. */
 #define GS_CAN_MODE_UNSUPPORTED      ((1UL << 1) | (1UL << 2) | (1UL << 3))
+#define GS_CAN_MODE_HW_TIMESTAMP     (1UL << 4)
 #define GS_CAN_MODE_FD               (1UL << 8)
 
 #define GS_CAN_FEATURE_LISTEN_ONLY   (1UL << 0)
+#define GS_CAN_FEATURE_HW_TIMESTAMP  (1UL << 4)
 #define GS_CAN_FEATURE_FD            (1UL << 8)
 #define GS_CAN_FEATURE_BT_CONST_EXT  (1UL << 10)
 
@@ -161,6 +167,13 @@ typedef struct GS_USB_PACKED
   uint8_t reserved;
   uint8_t data[64];
 } GS_USB_HostFrame;
+
+/* Room for the frame time behind the longest frame. */
+typedef struct GS_USB_PACKED
+{
+  GS_USB_HostFrame frame;
+  uint32_t time_us;
+} GS_USB_TimedHostFrame;
 
 extern USBD_ClassTypeDef USBD_GS_USB;
 

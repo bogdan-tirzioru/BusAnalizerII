@@ -23,6 +23,10 @@
 
 #define GS_USB_CTRL_BUFFER_SIZE 72U
 #define GS_USB_DIR_IN           0x80U
+#define GS_USB_FEATURES \
+    (GS_CAN_FEATURE_LISTEN_ONLY | GS_CAN_FEATURE_FD | \
+     GS_CAN_FEATURE_BT_CONST_EXT | \
+     (GS_USB_FRAME_TIMES ? GS_CAN_FEATURE_HW_TIMESTAMP : 0UL))
 /* bMaxPower in 2 mA. Sending, the transceiver of J5 alone takes 150 to 200 mA
  * (ADM3055E at 5 Mbit/s). */
 #if BA2_CAN_TX
@@ -75,6 +79,9 @@ _Static_assert(sizeof(GS_USB_BitTimingConstExtended) == 72U,
                "gs_usb extended bit timing constants ABI mismatch");
 _Static_assert(sizeof(GS_USB_HostFrame) == GS_USB_FD_HOST_FRAME_SIZE,
                "gs_usb CAN FD frame ABI mismatch");
+_Static_assert(sizeof(GS_USB_TimedHostFrame) ==
+                   (GS_USB_FD_HOST_FRAME_SIZE + GS_USB_FRAME_TIME_SIZE),
+               "gs_usb CAN FD frame with time ABI mismatch");
 
 USBD_ClassTypeDef USBD_GS_USB =
 {
@@ -221,9 +228,7 @@ static uint8_t GS_USB_SendBitTimingConst(USBD_HandleTypeDef *pdev,
 {
   GS_USB_BitTimingConst constants =
   {
-    GS_CAN_FEATURE_LISTEN_ONLY |
-    GS_CAN_FEATURE_FD |
-    GS_CAN_FEATURE_BT_CONST_EXT,
+    GS_USB_FEATURES,
     CAN_Sniffer_GetKernelClockHz(),
     1U, 256U,
     1U, 128U,
@@ -241,9 +246,7 @@ static uint8_t GS_USB_SendBitTimingConstExtended(USBD_HandleTypeDef *pdev,
 {
   GS_USB_BitTimingConstExtended constants =
   {
-    GS_CAN_FEATURE_LISTEN_ONLY |
-    GS_CAN_FEATURE_FD |
-    GS_CAN_FEATURE_BT_CONST_EXT,
+    GS_USB_FEATURES,
     CAN_Sniffer_GetKernelClockHz(),
     1U, 256U,
     1U, 128U,
@@ -360,6 +363,17 @@ static uint8_t USBD_GS_USB_Setup(USBD_HandleTypeDef *pdev,
       {
         return GS_USB_SendDeviceConfig(pdev, req->wLength);
       }
+#if GS_USB_FRAME_TIMES
+      if (req->bRequest == GS_USB_BREQ_TIMESTAMP)
+      {
+        uint32_t now = (uint32_t)CAN_Sniffer_GetTimeUs();
+
+        (void)memcpy(gs_ctrl_buffer, &now, sizeof(now));
+        return (uint8_t)USBD_CtlSendData(
+            pdev, gs_ctrl_buffer,
+            (req->wLength < sizeof(now)) ? req->wLength : sizeof(now));
+      }
+#endif
       if ((req->bRequest == GS_USB_BREQ_BT_CONST) && (channel_valid != 0U))
       {
         return GS_USB_SendBitTimingConst(pdev, req->wLength);
@@ -572,8 +586,8 @@ uint8_t USBD_GS_USB_Transmit(USBD_HandleTypeDef *pdev,
   uint8_t start_now = 0U;
 
   if ((pdev == NULL) || (buffer == NULL) ||
-      ((length != GS_USB_CLASSIC_HOST_FRAME_SIZE) &&
-       (length != GS_USB_FD_HOST_FRAME_SIZE)) ||
+      (length < GS_USB_CLASSIC_HOST_FRAME_SIZE) ||
+      (length > sizeof(GS_USB_TimedHostFrame)) ||
       (pdev->dev_state != USBD_STATE_CONFIGURED) ||
       (pdev->pClassData != &gs_handle))
   {

@@ -236,10 +236,11 @@ static void CAN_Sniffer_CycleCounter_Init(void)
 
 /* The FDCANs can take their time stamps from TIM3 only. Their own counter
  * runs with the bit rate and is not usable for CAN FD frames. */
-static void CAN_Sniffer_Time_Init(void)
+void CAN_Sniffer_StartTime(void)
 {
   /* APB1 is divided by 2 or more, so the timer runs at twice PCLK1. */
   uint32_t timer_hz = 2U * HAL_RCC_GetPCLK1Freq();
+  uint32_t tick;
 
   __HAL_RCC_TIM3_CLK_ENABLE();
   TIM3->CR1 = 0U;
@@ -247,26 +248,20 @@ static void CAN_Sniffer_Time_Init(void)
   TIM3->ARR = 0xFFFFU;
   TIM3->EGR = TIM_EGR_UG;
   TIM3->CR1 = TIM_CR1_CEN;
-  time_offset_us = 0U;
+
+  /* Line the millisecond tick up with the timer. */
+  tick = HAL_GetTick();
+  while (HAL_GetTick() == tick) {}
+  time_offset_us = 65536U +
+      (uint16_t)((uint16_t)TIM3->CNT - (uint16_t)(HAL_GetTick() * 1000U));
 }
 
 /* HAL_GetTick() says which turn of the 16-bit timer it is. Both run from the
- * same clock, so they do not drift apart. */
+ * same clock, so they do not drift apart. Also called from the USB interrupt. */
 uint64_t CAN_Sniffer_GetTimeUs(void)
 {
   uint64_t estimate;
   uint16_t counter;
-
-  if (time_offset_us == 0U)
-  {
-    /* First call: line the millisecond tick up with the timer. */
-    uint32_t tick = HAL_GetTick();
-
-    while (HAL_GetTick() == tick) {}
-    time_offset_us = 65536U +
-        (uint16_t)((uint16_t)TIM3->CNT -
-                   (uint16_t)(HAL_GetTick() * 1000U));
-  }
 
   estimate = ((uint64_t)HAL_GetTick() * 1000U) + time_offset_us;
   counter = (uint16_t)TIM3->CNT;
@@ -330,6 +325,10 @@ static bool CAN_Sniffer_StartChannel(CAN_SnifferChannel *ctx)
   }
 
   ctx->hfdcan->Instance->IR = FDCAN_IR_RF0L;
+#if BA2_HYPERRAM_BUFFERS
+  /* The PC may start to read now, so its first record must be a marker. */
+  have_time_marker = false;
+#endif
 
   ctx->started =
       (HAL_FDCAN_ConfigGlobalFilter(
@@ -366,8 +365,6 @@ void CAN_Sniffer_Init(void)
   capture_cycles = 0U;
   capture_measured_frames = 0U;
   CAN_Sniffer_CycleCounter_Init();
-  CAN_Sniffer_Time_Init();
-  (void)CAN_Sniffer_GetTimeUs();
 
   Console_Printf("RAM buffer   : %lu frames / %lu bytes / shared CAN FD records\r\n",
                  (unsigned long)CAN_CAPTURE_CAPACITY,
@@ -423,9 +420,6 @@ void CAN_Sniffer_Init(void)
 }
 
 #if BA2_HYPERRAM_BUFFERS
-/* The frames only have 16-bit time stamps (65 ms). A marker with the full
- * time comes with the traffic at least every this many microseconds. */
-#define TIME_MARKER_US   20000U
 /* A disturbed bus gives thousands of errors: record one per millisecond. */
 #define ERROR_EVENT_US   1000U
 
@@ -466,10 +460,13 @@ bool CAN_Sniffer_PushEvent(uint32_t type, uint8_t channel_flag,
   return true;
 }
 
+/* The frames only have 16-bit time stamps (65 ms). A marker with the full
+ * time comes with the traffic often enough to tell which 65 ms it is. */
 static void CAN_Sniffer_PushTimeMarker(void)
 {
   if (!have_time_marker ||
-      ((CAN_Sniffer_GetTimeUs() - last_time_marker_us) >= TIME_MARKER_US))
+      ((CAN_Sniffer_GetTimeUs() - last_time_marker_us) >=
+       CAN_SNIFFER_MARKER_US))
   {
     (void)CAN_Sniffer_PushEvent(CAN_EVENT_TIME, 0U, 0U, 0U, 0U);
   }

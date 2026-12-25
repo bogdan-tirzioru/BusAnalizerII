@@ -4,7 +4,8 @@
  *
  * Time and interrupts also run while the firmware reads a register, so frames
  * arrive and leave between any two steps of the main loop. The PC must get
- * exactly the frames of the bus, in the order of the bus, own ones as echo.
+ * exactly the frames of the bus, in the order of the bus, own ones as echo, and
+ * with HyperRAM the exact time at which each one started.
  */
 #include "can_buffers.h"
 #include "can_sniffer.h"
@@ -14,6 +15,7 @@
 #include "hyperram_dma.h"
 #include "sd_logger.h"
 #include "usbd_gs_usb.h"
+#include "usbd_gs_winusb.h"
 
 #include <deque>
 #include <stdarg.h>
@@ -26,7 +28,8 @@
                       __LINE__, #c, (unsigned long long)now_us); exit(1); } } while (0)
 
 /* ---- time, console, unused parts ---- */
-static uint64_t now_us = 1000;
+/* The 32 bits of the frame time run over after 2 s. */
+static uint64_t now_us = 0x100000000ULL - 2000000ULL;
 uint32_t sim_primask;
 Plain sim_core;
 Timer sim_tim3;
@@ -91,7 +94,7 @@ struct SimCan
   bool Active() const { return busy && !init; }
 };
 static SimCan can[2];                /* gs channel 0 = J4, 1 = J5 */
-struct Expected { Msg msg; bool own; };
+struct Expected { Msg msg; bool own; uint32_t start; };
 static std::vector<Expected> bus_seen[2];   /* what each channel must report */
 static std::vector<Msg> bus_log;
 static std::deque<Msg> ecu_tx;       /* third node on the bus */
@@ -241,7 +244,7 @@ static void BusStep(void)
     for (int i = 0; i < 2; i++)
     {
       if (i == s || !can[i].Active()) { continue; }
-      Receive(&can[i], m); bus_seen[i].push_back({ m, false });
+      Receive(&can[i], m); bus_seen[i].push_back({ m, false, (uint32_t)frame_start });
     }
     if (s == 2) { ecu_tx.pop_front(); }
     else
@@ -250,7 +253,7 @@ static void BusStep(void)
       CHECK(c->events.size() < 6);
       c->events.push_back((uint16_t)frame_start);
       c->buf[c->tx_get].pending = false; c->tx_get = (c->tx_get + 1) % 6; c->tx_fill--;
-      bus_seen[s].push_back({ m, true });
+      bus_seen[s].push_back({ m, true, (uint32_t)frame_start });
       ecu_got.push_back(m);
     }
     frame_end = now_us + 3;
@@ -277,7 +280,7 @@ static void BusStep(void)
 /* ---- USB and the PC (behaves like the Linux driver) ---- */
 struct Host
 {
-  bool up = false, listen = false;
+  bool up = false, listen = false, times = false;
   std::deque<Msg> queue;            /* socket buffer                        */
   bool used[64] = {}; Msg slot[64]; /* frames without echo, 10 in Linux     */
   std::deque<uint32_t> open;        /* their echo IDs in order of sending   */
@@ -286,6 +289,8 @@ struct Host
 };
 static Host host[2];
 static uint32_t max_open = 10;
+static bool want_times = TEST_HYPERRAM;  /* Linux does when BA2 offers it */
+static uint32_t clock_offset;            /* BA2's clock less the simulated one */
 struct Out { uint8_t data[76]; uint32_t size; uint8_t channel; };
 static std::deque<Out> out_queue;
 static uint8_t *out_buffer; static uint32_t out_size, out_got; static uint64_t out_at;
@@ -311,7 +316,12 @@ static void HostReceive(const GS_USB_HostFrame *f, uint32_t n)
   Msg m;
   CHECK(f->channel < 2);
   Host &h = host[f->channel];
-  CHECK(n == ((f->flags & GS_CAN_FLAG_FD) ? 76U : 20U));
+  uint32_t size = (f->flags & GS_CAN_FLAG_FD) ? 76U : 20U, start = 0;
+  if (h.up)
+  {
+    CHECK(n == size + (h.times ? 4U : 0U));
+    if (h.times) { memcpy(&start, (const uint8_t *)f + size, 4); start -= clock_offset; }
+  }
   m.flags = ((f->can_id & GS_CAN_EFF_FLAG) ? EXT : 0) | ((f->can_id & GS_CAN_RTR_FLAG) ? RTR : 0) |
             ((f->flags & GS_CAN_FLAG_FD) ? FD : 0) | ((f->flags & GS_CAN_FLAG_BRS) ? BRS : 0) |
             ((f->flags & GS_CAN_FLAG_ESI) ? ESI : 0);
@@ -325,7 +335,7 @@ static void HostReceive(const GS_USB_HostFrame *f, uint32_t n)
     CHECK(h.slot[f->echo_id] == m);
     h.used[f->echo_id] = false; h.open.pop_front(); h.echoes++;
   }
-  h.got.push_back({ m, f->echo_id != GS_HOST_FRAME_ECHO_ID_RX });
+  h.got.push_back({ m, f->echo_id != GS_HOST_FRAME_ECHO_ID_RX, start });
 }
 static void SendOut(int ch, const Msg &m, uint32_t echo, uint32_t size)
 {
@@ -360,10 +370,11 @@ static void Interrupts(void)
   in_irq = true;
   if (in_buffer != nullptr && now_us >= in_at && pc_reads)
   {
-    GS_USB_HostFrame f;
+    GS_USB_TimedHostFrame f;
+    CHECK(in_size <= sizeof(f));
     memcpy(&f, in_buffer, in_size);
     in_buffer = nullptr;
-    HostReceive(&f, in_size);
+    HostReceive(&f.frame, in_size);
     USBD_GS_USB.DataIn(&hUsbDeviceHS, 1);
   }
   if (out_buffer != nullptr && now_us >= out_at && !out_queue.empty())
@@ -405,12 +416,13 @@ static uint8_t Up(int ch, bool fd, bool listen = false)
 {
   GS_USB_BitTiming n = { 0, 69, 10, 10, 1 }, d = { 0, 12, 3, 3, 1 };
   GS_USB_Mode m = { GS_CAN_MODE_START, (uint32_t)((fd ? GS_CAN_MODE_FD : 0U) |
-                    (listen ? GS_CAN_MODE_LISTEN_ONLY : 0U)) };
+                    (listen ? GS_CAN_MODE_LISTEN_ONLY : 0U) |
+                    (want_times ? GS_CAN_MODE_HW_TIMESTAMP : 0U)) };
   uint8_t rc;
   CHECK(Control(GS_USB_BREQ_BITTIMING, ch, &n, sizeof(n)) == USBD_OK);
   if (fd) { CHECK(Control(GS_USB_BREQ_DATA_BITTIMING, ch, &d, sizeof(d)) == USBD_OK); }
   rc = Control(GS_USB_BREQ_MODE, ch, &m, sizeof(m));
-  if (rc == USBD_OK) { host[ch] = Host(); host[ch].up = true; host[ch].listen = listen; }
+  if (rc == USBD_OK) { host[ch] = Host(); host[ch].up = true; host[ch].listen = listen; host[ch].times = want_times; }
   return rc;
 }
 static void Down(int ch)
@@ -450,6 +462,7 @@ static void CheckStream(int ch, size_t own)
   {
     CHECK(host[ch].got[i].own == bus_seen[ch][i].own);
     CHECK(host[ch].got[i].msg == bus_seen[ch][i].msg);
+    if (host[ch].times) { CHECK(host[ch].got[i].start == bus_seen[ch][i].start); }
     echoes += bus_seen[ch][i].own;
   }
   CHECK(echoes == own && host[ch].open.empty() && host[ch].queue.empty());
@@ -466,6 +479,48 @@ static CAN_TxStats Stats(int ch)
 }
 
 /* ---- tests ---- */
+static uint8_t *ctl_data; static uint32_t ctl_size;
+const uint8_t *GS_WinUsb_DescriptorSet(uint8_t, uint16_t *) { return nullptr; }
+int USBD_CtlSendData(USBD_HandleTypeDef *, uint8_t *b, uint32_t n)
+{ ctl_data = b; ctl_size = n; return USBD_OK; }
+/* What the PC finds out when it opens BA2: are there times, and what time is it. */
+static void TestClock(void)
+{
+  USBD_SetupReqTypedef r = { 0xC1, GS_USB_BREQ_BT_CONST, 0, 0, 40 };
+  uint32_t v;
+  CHECK(USBD_GS_USB.Setup(&hUsbDeviceHS, &r) == USBD_OK && ctl_size == 40U);
+  memcpy(&v, ctl_data, 4);
+  CHECK(((v & GS_CAN_FEATURE_HW_TIMESTAMP) != 0U) == (TEST_HYPERRAM != 0));
+  r.bRequest = GS_USB_BREQ_TIMESTAMP; r.wLength = 4; in_irq = true;   /* time stands still */
+  CHECK((USBD_GS_USB.Setup(&hUsbDeviceHS, &r) == USBD_OK) == (TEST_HYPERRAM != 0));
+  in_irq = false;
+#if TEST_HYPERRAM
+  CHECK(ctl_size == 4U);
+  memcpy(&v, ctl_data, 4); clock_offset = v - (uint32_t)now_us;
+  CHECK((clock_offset & 0xFFFFU) == 0U);     /* the 16-bit stamps fit to it */
+#endif
+}
+
+#if TEST_CAN_TX && TEST_HYPERRAM
+/* Pauses from 0 to 200 ms: many turns of the 16-bit stamps between two frames. */
+static void TestSparse(void)
+{
+  Up(0, true); Up(1, true); Run(2); Forget();
+  for (int i = 0; i < 300; i++)
+  {
+    int who = rand() % 3;
+    if (who == 2) { ecu_tx.push_back(Next(true, 0x140)); }
+    else { host[who].queue.push_back(Next(true, who ? 0x180 : 0x100)); }
+    Run((uint32_t)(rand() % 4 == 0 ? rand() % 200 : rand() % 25));
+  }
+  Run(5); size_t own[2] = {};
+  for (int c = 0; c < 2; c++) { for (const Expected &e : bus_seen[c]) { own[c] += e.own; } }
+  CheckStream(0, own[0]); CheckStream(1, own[1]);
+  Down(0); Down(1); Run(2);
+  printf("single frames with pauses up to 200 ms: times exact\n");
+}
+#endif
+
 #if TEST_CAN_TX
 static void TestTraffic(bool fd, int frames)
 {
@@ -636,16 +691,21 @@ int main(int argc, char **)
                                 MAP_PRIVATE | MAP_ANONYMOUS | MAP_32BIT, -1, 0);
     CHECK(c.rx_ram != MAP_FAILED);
   }
-  CAN_Sniffer_Init(); GS_USB_App_Init();
+  CAN_Sniffer_StartTime(); CAN_Sniffer_Init(); GS_USB_App_Init();
 #if TEST_HYPERRAM
   CAN_Buffers_Init();
 #endif
   USBD_GS_USB.Init(&hUsbDeviceHS, 0); hUsbDeviceHS.dev_state = USBD_STATE_CONFIGURED;
-  Run(5);
+  Run(5); TestClock();
 #if TEST_CAN_TX
   TestTraffic(true, 4000); TestTraffic(false, 2000);
   TestNoAcknowledge(); TestBusOff(); TestRestart(); TestManyOpen(); TestRejected();
   TestListenOnly(); TestPcStall(); TestTraffic(true, 500);
+#if TEST_HYPERRAM
+  TestSparse();
+  want_times = false; TestTraffic(true, 500);   /* a program that wants no times */
+#endif
+  CHECK(now_us > 0x100000000ULL);
 #else
   CHECK(Up(0, true) != USBD_OK); Run(5); CHECK(!can[0].busy);
   TestListenOnly();
@@ -654,7 +714,8 @@ int main(int argc, char **)
   for (int i = 0; i < 3000; i++)
   {
     Msg m = Next(true, 0x140); frame_start = now_us;
-    for (int c = 0; c < 2; c++) { Receive(&can[c], m); bus_seen[c].push_back({ m, false }); }
+    for (int c = 0; c < 2; c++)
+    { Receive(&can[c], m); bus_seen[c].push_back({ m, false, (uint32_t)frame_start }); }
     Advance(80); Loop();
   }
   Run(5); CheckStream(0, 0); CheckStream(1, 0);

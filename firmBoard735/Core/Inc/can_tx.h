@@ -45,6 +45,7 @@ typedef struct
 typedef struct
 {
   uint32_t echo_id;
+  uint32_t time_us;    /* start of the frame on the bus */
   CAN_SnifferFrame frame;
 } CAN_TxEcho;
 

@@ -33,12 +33,14 @@ class Channel:
     in the order of the bus."""
 
     def __init__(self, bus: can.BusABC, name: str, fd: bool = False, listen_only: bool = False,
-                 database: Database | None = None, on_close: Callable[[], None] | None = None):
+                 database: Database | None = None, on_close: Callable[[], None] | None = None,
+                 exact_times: bool = False):
         self.bus = bus               # the python-can bus, for what is missing here
         self.name = name
         self.fd = fd
         self.listen_only = listen_only
         self.database = database
+        self.exact_times = exact_times   # measured by BA2, else by the PC
         self.error_frames = 0
         self._on_close = on_close
         self._changed = threading.Condition()

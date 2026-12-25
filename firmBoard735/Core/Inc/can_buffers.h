@@ -115,11 +115,13 @@ void CAN_Buffers_Service(void);
  * the SD driver's wait loops, so a slow card does not stop reception. */
 void CAN_Buffers_PollAll(void);
 
-/* USB reader. Peek() skips event records. */
+/* USB reader. Peek() skips event records, Time() is the full time of the frame
+ * that Peek() has just returned. */
 void CAN_Buffers_UsbStart(void);
 void CAN_Buffers_UsbStop(void);
 void CAN_Buffers_UsbFlush(void);
 const CAN_SnifferFrame *CAN_Buffers_UsbPeek(void);
+uint32_t CAN_Buffers_UsbTime(const CAN_SnifferFrame *frame);
 void CAN_Buffers_UsbRelease(void);
 /* True when no record waits for the PC, neither in SRAM nor in HyperRAM. */
 bool CAN_Buffers_UsbEmpty(void);

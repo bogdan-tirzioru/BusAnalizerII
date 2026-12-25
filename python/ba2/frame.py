@@ -23,7 +23,7 @@ class Frame:
     fd: bool = False
     brs: bool = False            # CAN FD with the faster data rate
     remote: bool = False
-    timestamp: float = field(default=0.0, compare=False)   # seconds, clock of the PC
+    timestamp: float = field(default=0.0, compare=False)   # seconds, start of the frame
     channel: str = field(default="", compare=False)        # "J4" or "J5"
     database: Database | None = field(default=None, compare=False, repr=False)
 
