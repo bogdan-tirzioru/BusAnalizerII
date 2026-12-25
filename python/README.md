@@ -5,8 +5,8 @@ DBC and ARXML files (F19, F32). The same script runs on Linux and Windows, by
 hand and in Jenkins.
 
 State: 2026-12-25. Passed on the board on Linux, through `can0`/`can1` and by direct USB
-(`interface="usb"`): 88,000 frames each between J4 and J5, none lost or wrong. **Windows has
-not run with the board yet.**
+(`interface="usb"`): 88,000 frames each between J4 and J5, none lost or wrong. On Windows 11 the same
+checks passed on 2026-12-26.
 
 | | Linux | Windows |
 | --- | --- | --- |

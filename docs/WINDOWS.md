@@ -1,9 +1,10 @@
 # BA2 on Windows (F14)
 
-State: 2026-12-26. On Windows 11 with the board: Windows loads its own drivers, J4 and
-J5 send and receive at FD 1M/5M and classic 1M (80,000 frames in a row, none lost),
-trigger recordings work, also beside a CAN program, and the CAN generator's full load
-arrives complete. Still to run there: `station.py` as a whole and the Jenkins job.
+State: 2026-12-26. Passed on Windows 11 with the board: `station.py` (sending and
+receiving at all four bit rates, signals by name, the smoke suite) and the suites
+`load` and `bitrates`, no frame lost; trigger recordings, also beside a CAN program.
+Python needed at most 17% of one processor core in the suites. The Jenkins job
+hasn't run yet.
 
 ## Use it
 
