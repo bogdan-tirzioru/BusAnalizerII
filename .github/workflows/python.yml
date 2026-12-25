@@ -3,9 +3,10 @@ name: Python package
 on:
   push:
     branches: [master]
-    paths: ["python/**", ".github/workflows/python.yml"]
+    paths: &paths ["python/**", "hil/**", "tools/**", "firmBoard735/USB_DEVICE/App/usbd_gs_winusb.*",
+                   ".github/workflows/python.yml"]
   pull_request:
-    paths: ["python/**", ".github/workflows/python.yml"]
+    paths: *paths
 
 permissions:
   contents: read
@@ -39,3 +40,15 @@ jobs:
         run: |
           ba2 check --interface virtual --json
           ba2 --help
+      - name: Rig scripts, the Windows way
+        run: |
+          pip install pyserial
+          python hil/test_usb_can.py
+          python hil/can_suite.py full --list
+          python hil/station.py --help
+      - name: Rig scripts, the Linux way
+        if: runner.os == 'Linux'
+        run: |
+          python hil/test_can_plan.py
+          python hil/test_winusb_desc.py
+          python tests/test_ba2_capture.py

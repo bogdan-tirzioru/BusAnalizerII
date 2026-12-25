@@ -252,6 +252,7 @@ error-generation requirement accordingly.
 - [`docs/`](docs/): host protocol and future hardware checklist.
 - [`docs/CAN_SENDING.md`](docs/CAN_SENDING.md): how to send CAN frames through BA2, and its limits.
 - [`docs/SAVVYCAN.md`](docs/SAVVYCAN.md): how to view BA2 traffic in SavvyCAN.
+- [`docs/WINDOWS.md`](docs/WINDOWS.md): BA2 on a Windows PC, and the Jenkins station test for Windows and Linux.
 - [`docs/FEATURE_LIST.md`](docs/FEATURE_LIST.md): wanted features, their order and what the board can do.
 - [`AN/`](AN/): reference material.
 - [`samplescode/`](samplescode/): USB3300 reference/sample code, not the active application.

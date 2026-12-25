@@ -11,8 +11,8 @@ not run with the board yet.**
 | | Linux | Windows |
 | --- | --- | --- |
 | Way to BA2 | SocketCAN (`can0`, `can1`) | [python-can-gs-usb-fd](https://pypi.org/project/python-can-gs-usb-fd/), installed with the package |
-| Receive | with any firmware since 2026-12-21 | needs the USB description for Windows in the firmware (F14, not done yet) |
-| Send | with firmware from 2026-12-25 or later, see [docs/CAN_SENDING.md](../docs/CAN_SENDING.md) | the same, and F14 |
+| Receive | with any firmware since 2026-12-21 | needs firmware with the USB description for Windows, see [docs/WINDOWS.md](../docs/WINDOWS.md) |
+| Send | with firmware from 2026-12-25 or later, see [docs/CAN_SENDING.md](../docs/CAN_SENDING.md) | the same |
 
 ## Install
 

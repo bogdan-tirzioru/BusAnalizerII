@@ -13,6 +13,7 @@
 #include "main.h"
 #include "gs_usb_app.h"
 #include "gs_usb_stats.h"
+#include "usbd_gs_winusb.h"
 #include "usbd_core.h"
 #include "usbd_ctlreq.h"
 #include "usbd_ioreq.h"
@@ -100,7 +101,6 @@ USBD_ClassTypeDef USBD_GS_USB =
  * Linux gs_usb driver takes interface 0 only, so ba2_capture.py can use it. */
 #if BA2_HYPERRAM_BUFFERS
 #define GS_USB_CFG_DESC_SIZE    48U
-#define GS_USB_INTERFACES       2U
 #define GS_USB_RECORDS_DESC(max_packet) , \
   0x09U, USB_DESC_TYPE_INTERFACE, 0x01U, 0x00U, \
   0x01U, 0xFFU, 0x00U, 0x00U, 0x00U, \
@@ -108,7 +108,6 @@ USBD_ClassTypeDef USBD_GS_USB =
   LOBYTE(max_packet), HIBYTE(max_packet), 0x00U
 #else
 #define GS_USB_CFG_DESC_SIZE    32U
-#define GS_USB_INTERFACES       1U
 #define GS_USB_RECORDS_DESC(max_packet)
 #endif
 
@@ -147,7 +146,7 @@ __ALIGN_BEGIN static uint8_t USBD_GS_USB_HSCfgDesc[GS_USB_CFG_DESC_SIZE] __ALIGN
 __ALIGN_BEGIN static uint8_t USBD_GS_USB_DeviceQualifierDesc[USB_LEN_DEV_QUALIFIER_DESC] __ALIGN_END =
 {
   USB_LEN_DEV_QUALIFIER_DESC, USB_DESC_TYPE_DEVICE_QUALIFIER,
-  0x00U, 0x02U, 0x00U, 0x00U, 0x00U,
+  0x01U, 0x02U, 0x00U, 0x00U, 0x00U,
   USB_MAX_EP0_SIZE, 0x01U, 0x00U
 };
 
@@ -330,6 +329,18 @@ static uint8_t USBD_GS_USB_Setup(USBD_HandleTypeDef *pdev,
 
   if ((req->bmRequest & USB_REQ_TYPE_MASK) == USB_REQ_TYPE_VENDOR)
   {
+    /* Windows, while it looks for a driver. */
+    if ((req->bmRequest ==
+         (GS_USB_DIR_IN | USB_REQ_TYPE_VENDOR | USB_REQ_RECIPIENT_DEVICE)) &&
+        (req->bRequest == GS_WINUSB_REQUEST) &&
+        (req->wIndex == GS_WINUSB_DESCRIPTOR_INDEX))
+    {
+      uint16_t length;
+      const uint8_t *set = GS_WinUsb_DescriptorSet(GS_USB_INTERFACES, &length);
+
+      return (uint8_t)USBD_CtlSendData(
+          pdev, (uint8_t *)set, (req->wLength < length) ? req->wLength : length);
+    }
 #if BA2_HYPERRAM_BUFFERS
     if ((req->bmRequest & USB_REQ_RECIPIENT_MASK) == USB_REQ_RECIPIENT_DEVICE)
     {

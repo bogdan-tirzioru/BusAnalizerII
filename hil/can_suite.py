@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Run a list of CAN scenarios against BusAnalizerII (stdlib only, Linux).
+"""Run a list of CAN scenarios against BusAnalizerII.
 
   can_suite.py <suite> --port <generator port> [--channels both|j4|j5]
-               [--only NAME] [--out result.txt]
+               [--only NAME] [--out result.txt] [--interface socketcan|usb]
   can_suite.py <suite> --list
 
 <suite> is a file, or the name of one in hil/suites (without .suite):
@@ -28,9 +28,13 @@ port, so a fault on the bus is told apart from a loss in BA2.
 Verdict of a scenario: PASS, FAIL, or KNOWN when the only thing wrong is a
 fault that is already on record (KNOWN_FAULT below). --strict turns it off.
 
-Needs generator_CAN with the 'start' and 'count' commands, and permission for
-`ip link` (hil/README.md). Exit 0 = pass, 1 = fail, 2 = setup problem,
-3 = nothing failed except known faults.
+Linux reads BA2 through SocketCAN, with nothing but Python, and needs permission
+for `ip link` (hil/README.md). Windows reads it over USB (--interface usb), with
+the package in python/ and pyserial. Linux can do that too, to try the Windows
+way.
+
+Needs generator_CAN with the 'start' and 'count' commands. Exit 0 = pass,
+1 = fail, 2 = setup problem, 3 = nothing failed except known faults.
 """
 import argparse
 import os
@@ -41,13 +45,13 @@ import socket
 import struct
 import subprocess
 import sys
-import termios
 import time
 
 # run_hil.sh uses python3 -I, which leaves the script folder out of the path.
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from can_plan import Frame, Plan  # noqa: E402
-from serial_tool import open_port  # noqa: E402
+from find_rig import find_cangen  # noqa: E402
+from serial_port import Port  # noqa: E402
 from socketcan_check import (CAN_EFF_FLAG, CAN_ERR_FLAG, CAN_RAW_FD_FRAMES,  # noqa: E402
                              CAN_RTR_FLAG, CANFD_MTU, SOL_CAN_RAW, find_ifaces,
                              stat)
@@ -64,6 +68,8 @@ KNOWN_FAULT = None
 # A single error at the start of a run (8 on the transmit error counter) is only
 # mentioned; from here on the bus counts as faulty.
 TEC_FAULT = 32
+
+DRAIN_SECONDS = 30       # most time to read what BA2 has buffered after a run
 
 CAN_RAW_ERR_FILTER = 2
 SO_TIMESTAMPNS = 35
@@ -152,14 +158,14 @@ def load_suite(path, parents=()):
 
 class Generator:
     def __init__(self, port, log_path):
-        self.fd = open_port(port, 115200)
+        self.port = Port(port)
         self.log = open(log_path, "w", encoding="utf-8") if log_path else None
         self.pending = b""
         # Finish a half-typed line and skip output from before.
-        os.write(self.fd, b"\r")
+        self.port.write(b"\r")
         end = time.monotonic() + 0.4
         while time.monotonic() < end:
-            select.select([self.fd], [], [], 0.05)
+            self.port.wait(0.05)
             self.lines()
 
     def _log(self, text):
@@ -170,9 +176,7 @@ class Generator:
     def lines(self):
         """Complete lines received so far."""
         try:
-            data = os.read(self.fd, 4096)
-        except BlockingIOError:
-            data = b""
+            data = self.port.read()
         except OSError as e:
             raise SetupError(f"generator port lost: {e}") from None
         *done, self.pending = (self.pending + data).split(b"\n")
@@ -183,11 +187,10 @@ class Generator:
 
     def command(self, text):
         self._log(f">>> {text}")
-        os.write(self.fd, text.encode("ascii") + b"\r")
-        termios.tcdrain(self.fd)
+        self.port.write(text.encode("ascii") + b"\r")
         end = time.monotonic() + 3.0
         while time.monotonic() < end:
-            select.select([self.fd], [], [], 0.05)
+            self.port.wait(0.05)
             for line in self.lines():
                 if REJECTED.search(line):
                     hint = ("; it needs the generator_CAN firmware with USB control "
@@ -196,6 +199,11 @@ class Generator:
                 if REPLY.match(line):
                     return line
         raise SetupError(f"generator did not answer '{text}'")
+
+    def close(self):
+        self.port.close()
+        if self.log:
+            self.log.close()
 
 
 class Receiver:
@@ -225,6 +233,9 @@ class Receiver:
                     sec, ns = struct.unpack("@ll", value[:struct.calcsize("@ll")])
                     stamp = sec + ns * 1e-9
             self.raw.append((stamp, buf))
+
+    def close(self):
+        self.sock.close()
 
     def new_drops(self):
         now = [stat(self.ifname, n) for n in ("rx_dropped", "rx_over_errors")]
@@ -396,13 +407,46 @@ def judge(verdict, results, drops, known=KNOWN_FAULT, bus=None):
     return "KNOWN"
 
 
+def collect(receivers, gen, ip):
+    """Read what BA2 delivered, wait a moment if there is nothing. Returns the new
+    lines of the generator."""
+    if ip is None:
+        gen.port.wait(0.02)       # the USB receivers read by themselves
+        return gen.lines()
+    by_fd = {r.sock.fileno(): r for r in receivers}
+    ready, _, _ = select.select([*by_fd, gen.port.fd], [], [], 0.2)
+    for fd in ready:
+        if fd in by_fd:
+            by_fd[fd].read()
+    return gen.lines() if gen.port.fd in ready else []
+
+
+def open_receiver(ifname, channel, plan, ip):
+    if ip is None:
+        return usb_can().Receiver(ifname, plan)
+    ip_link(ip, ifname, *bus_settings(plan))
+    ip_link(ip, ifname, "up")
+    return Receiver(ifname, channel)
+
+
+def usb_can():
+    try:
+        import usb_can as module
+    except ImportError as e:
+        raise SetupError(f"--interface usb needs the package ba2: pip install ./python ({e})") \
+            from None
+    return module
+
+
 def run_scenario(s, gen, ifaces, ip):
-    """Returns (generator verdict or '', {channel: Result}, {channel: drops},
+    """ip: how to run `ip`, or None to read BA2 over USB.
+    Returns (generator verdict or '', {channel: Result}, {channel: drops},
     BusErrors)."""
     plan = s.plan
     gen.command("stop")
-    for ifname, _ in ifaces:
-        ip_link(ip, ifname, "down")
+    if ip is not None:
+        for ifname, _ in ifaces:
+            ip_link(ip, ifname, "down")
     for c in s.commands:
         gen.command(c)
     gen.command("stop")   # a rate or gap command starts the traffic
@@ -411,33 +455,31 @@ def run_scenario(s, gen, ifaces, ip):
     gen.command(f"count {plan.count}")
     time.sleep(0.05)
 
-    receivers = []
+    receivers = {}
     try:
         for ifname, channel in ifaces:
-            ip_link(ip, ifname, *bus_settings(s.listen.get(channel, plan)))
-            ip_link(ip, ifname, "up")
-            receivers.append(Receiver(ifname, channel))
+            receivers[channel] = open_receiver(ifname, channel, s.listen.get(channel, plan), ip)
         time.sleep(0.2)
 
         gen.command("start")
-        by_fd = {r.sock.fileno(): r for r in receivers}
         deadline = time.monotonic() + 2 * plan.duration() + 10
-        done = ""
+        done, count = "", 0
         bus = BusErrors()
         while time.monotonic() < deadline:
-            ready, _, _ = select.select([*by_fd, gen.fd], [], [], 0.2)
-            for fd in ready:
-                if fd in by_fd:
-                    by_fd[fd].read()
-            if gen.fd in ready:
-                lines = gen.lines()
-                if not plan.disturbed():
-                    for t in lines:
-                        bus.add(t)
-                hits = [t for t in lines if t.startswith("GENDONE")]
-                if hits and not done:
-                    done = hits[0]
-                    deadline = time.monotonic() + 0.5   # frames still in USB
+            lines = collect(receivers.values(), gen, ip)
+            if not plan.disturbed():
+                for t in lines:
+                    bus.add(t)
+            hits = [t for t in lines if t.startswith("GENDONE")]
+            if hits and not done:
+                done = hits[0]
+                deadline = time.monotonic() + 0.5   # frames still in USB
+                last = time.monotonic() + DRAIN_SECONDS
+            now = sum(len(r.raw) for r in receivers.values())
+            if done and now != count:
+                # A slow PC still empties BA2's buffer.
+                deadline = min(time.monotonic() + 0.5, last)
+            count = now
         if not done:
             gen.command("stop")
             verdict = "no GENDONE before the time limit (no acknowledge, or bus-off?)"
@@ -448,16 +490,15 @@ def run_scenario(s, gen, ifaces, ip):
                      and not any(x for k, x in v.items()
                                  if k not in ("sent", "rx", "disturbed")))
             verdict = "" if clean else done
-        drops = {r.channel: r.new_drops() for r in receivers}
-        return verdict, {r.channel: Result(plan, r.raw, r.channel in s.silent)
-                         for r in receivers}, drops, bus
+        drops = {c: r.new_drops() for c, r in receivers.items()}
+        return verdict, {c: Result(plan, r.raw, c in s.silent)
+                         for c, r in receivers.items()}, drops, bus
     finally:
-        for r in receivers:
-            r.sock.close()
+        for r in receivers.values():
+            r.close()
 
 
 def main():
-    here = os.path.dirname(os.path.abspath(__file__))
     ap = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("suite")
@@ -468,6 +509,10 @@ def main():
     ap.add_argument("--wait", type=float, default=20.0,
                     help="seconds to wait for the BA2 USB interfaces")
     ap.add_argument("--ip", default=os.environ.get("HIL_IP_CMD", "sudo -n ip"))
+    ap.add_argument("--interface", choices=("socketcan", "usb"),
+                    default="usb" if sys.platform == "win32" else "socketcan",
+                    help="the way to BA2 (default here: %(default)s)")
+    ap.add_argument("--serial", help="BA2 serial number, with --interface usb")
     ap.add_argument("--strict", action="store_true",
                     help="count known faults as failures")
     ap.add_argument("--out")
@@ -505,21 +550,19 @@ def main():
     gen = None
     count = {"PASS": 0, "KNOWN": 0, "FAIL": 0}
     try:
-        port = a.port
+        port = a.port or find_cangen()
         if not port:
-            r = subprocess.run([sys.executable, "-I", f"{here}/find_rig.py", "cangen"],
-                               stdout=subprocess.PIPE, text=True)
-            port = r.stdout.strip()
-            if r.returncode != 0:
-                raise SetupError("CAN generator not found")
+            raise SetupError("CAN generator not found")
         gen = Generator(port, a.generator_log)
 
+        ip = shlex.split(a.ip) if a.interface == "socketcan" else None
+        find = find_ifaces if ip is not None else lambda: usb_can().find(a.serial)
         end = time.monotonic() + a.wait
-        while len(found := find_ifaces()) < 2 and time.monotonic() < end:
+        while len(found := find()) < 2 and time.monotonic() < end:
             time.sleep(0.5)
         if len(found) < 2:
-            raise SetupError(f"found {len(found)} BusAnalyzerII gs_usb interface(s), "
-                             "expected 2 (sudo modprobe gs_usb)")
+            raise SetupError(f"found {len(found)} channels of BusAnalyzerII, expected 2"
+                             + ("" if ip is None else " (sudo modprobe gs_usb)"))
 
         for s in suite:
             allowed = set(CHANNELS[a.channels]) & set(CHANNELS[s.channels or "both"])
@@ -527,7 +570,7 @@ def main():
             if not ifaces:
                 log(f"SKIP {s.name}: not for --channels {a.channels}")
                 continue
-            verdict, results, drops, bus = run_scenario(s, gen, ifaces, shlex.split(a.ip))
+            verdict, results, drops, bus = run_scenario(s, gen, ifaces, ip)
             status = judge(verdict, results, drops,
                            None if a.strict else KNOWN_FAULT, bus)
             count[status] += 1
@@ -578,7 +621,7 @@ def main():
                 gen.command("stop")
             except (SetupError, OSError) as e:
                 log(f"generator not reset: {e}")
-        for name, _, _ in find_ifaces():
+        for name, _, _ in find_ifaces() if a.interface == "socketcan" else ():
             subprocess.run(shlex.split(a.ip) + ["link", "set", "dev", name, "down"],
                            capture_output=True)
     return finish(rc)
