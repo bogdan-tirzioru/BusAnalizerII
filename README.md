@@ -255,6 +255,7 @@ error-generation requirement accordingly.
 - [`docs/FEATURE_LIST.md`](docs/FEATURE_LIST.md): wanted features, their order and what the board can do.
 - [`AN/`](AN/): reference material.
 - [`samplescode/`](samplescode/): USB3300 reference/sample code, not the active application.
+- [`python/`](python/): Python package `ba2` for tests: send, receive, signals from DBC and ARXML.
 - [`tools/`](tools/): PC tool for trigger recordings and SD card logs.
 - [`tests/`](tests/): tests that run on a PC without the board.
 - [`scripts/`](scripts/): remote debug helper and related files.

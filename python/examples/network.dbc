@@ -1,0 +1,31 @@
+VERSION ""
+
+NS_ :
+
+BS_:
+
+BU_: Tester Engine
+
+BO_ 256 EngineData: 8 Tester
+ SG_ EngineSpeed : 0|16@1+ (0.25,0) [0|16000] "rpm" Engine
+ SG_ CoolantTemp : 16|8@1+ (1,-40) [-40|215] "degC" Engine
+ SG_ Gear : 24|4@1+ (1,0) [0|8] "" Engine
+ SG_ Torque : 32|16@1- (0.5,0) [-1000|1000] "Nm" Engine
+
+BO_ 512 EngineStatus: 4 Engine
+ SG_ State : 0|2@1+ (1,0) [0|3] "" Tester
+ SG_ MeasuredSpeed : 8|16@1+ (0.25,0) [0|16000] "rpm" Tester
+
+BO_ 2566848513 EngineLog: 64 Engine
+ SG_ Counter : 7|16@0+ (1,0) [0|65535] "" Tester
+ SG_ LastValue : 496|16@1+ (1,0) [0|65535] "" Tester
+
+CM_ "Invented network for the examples. network.arxml describes the same one.";
+BA_DEF_ BO_ "VFrameFormat" ENUM "StandardCAN","ExtendedCAN","reserved","J1939PG","reserved","reserved","reserved","reserved","reserved","reserved","reserved","reserved","reserved","reserved","StandardCAN_FD","ExtendedCAN_FD";
+BA_DEF_ SG_ "GenSigStartValue" FLOAT 0 100000;
+BA_DEF_DEF_ "VFrameFormat" "StandardCAN";
+BA_DEF_DEF_ "GenSigStartValue" 0;
+BA_ "VFrameFormat" BO_ 2566848513 15;
+BA_ "GenSigStartValue" SG_ 256 CoolantTemp 60;
+VAL_ 256 Gear 0 "Neutral" 1 "First" 2 "Second" 3 "Third";
+VAL_ 512 State 0 "Off" 1 "Starting" 2 "Running" 3 "Fault";

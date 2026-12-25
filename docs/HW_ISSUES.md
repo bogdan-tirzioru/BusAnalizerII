@@ -35,6 +35,7 @@ New issues get the next free ID and go under **To be reviewed** until confirmed.
 | HW-016 | Rev B | CAN FD 5 Mbit/s | HyperRAM signals disturb CAN reception: 0.1–4 % of CAN FD frames lost at 5 Mbit/s with fast HyperRAM pins | Hardware (HIL) | Open (firmware workaround) | Rev C |
 | HW-017 | Rev B | CAN2 ESD protection | C43 behind D3 disturbs the first frame after a pause on CAN FD with 4 and 5 Mbit/s | Hardware (HIL) | Open (C43 removed on #1) | Rev C |
 | HW-018 | Rev B | CAN receive after bus errors | Frames can be missed right after a bus error that comes at an unlucky moment | Hardware (HIL) | Open | To be decided |
+| HW-019 | Rev B | CAN2 sending | Frames that J4 sends at 5 Mbit/s after a pause first fail and are repeated | Hardware (HIL) | Open | To be decided |
 
 **Design options**
 
@@ -269,6 +270,20 @@ Issues found in design reviews and not yet confirmed. Review each one; move it t
   - [ ] Whether a firmware setting or a restart of the channel after a series of errors helps.
   - [ ] Whether it also happens in normal mode, with acknowledge.
 - **Status:** Open (Bogdan, 2026-12-23: log it, no fix for now)
+
+### HW-019 — Frames sent by J4 at 5 Mbit/s fail after a pause
+
+- **Board:** Rev B #1, J4 (FDCAN3), C43 removed (HW-017)
+- **Found:** 2026-12-25 with the Python package `ba2`
+- **Source:** Hardware
+- **Symptom:** At 1M/5M, J4 sent 50 frames of 64 bytes with a pause before each. Bus errors counted by BA2: 51 with 100 ms pauses (the same in a second run), 9 with 50 ms, 1 with 20 or 30 ms. The controller repeats the frame at once, so no frame was lost.
+- **No errors with 100 ms pauses:** J5 sending at 1M/5M, J4 at 1M/2M, J4 without rate switch, and the BA1 generator at 1M/5M.
+- **Cause:** open. It looks like HW-017, but C43 is out and the frames of the generator are clean.
+- **Effect:** late frames and rising error counters at 1M/5M. `ba2 check` and the `can_tx` profile pass, because they send without pauses.
+- **Still to check:**
+  - [ ] CANH and CANL at J4 with a scope, first frame after 100 ms pause.
+  - [ ] 1M/4M, and J4 with the generator disconnected from the bus.
+- **Status:** Open
 
 ## Design options
 

@@ -1,0 +1,121 @@
+"""Sends between J4 and J5 of one BA2 and compares every frame."""
+from __future__ import annotations
+
+import random
+import time
+from collections import Counter
+from collections.abc import Iterator
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import asdict, dataclass, field
+
+from .channel import Channel
+from .devices import open
+from .errors import NotAcknowledged
+from .frame import FD_LENGTHS, Frame
+
+# The order in which sending is brought up (docs/FEATURE_LIST.md, step 1).
+BIT_RATES = ((1_000_000, None), (1_000_000, 2_000_000), (500_000, None), (1_000_000, 5_000_000))
+
+
+@dataclass
+class Result:
+    bitrate: int
+    data_bitrate: int | None
+    direction: str
+    frames: int
+    seconds: float
+    problems: list[str] = field(default_factory=list)
+
+    @property
+    def ok(self) -> bool:
+        return not self.problems
+
+    def as_dict(self) -> dict:
+        return {"ok": self.ok, **asdict(self)}
+
+    def __str__(self) -> str:
+        rate = f"classic {self.bitrate // 1000}k" if self.data_bitrate is None else \
+            f"FD {self.bitrate // 1000}k/{self.data_bitrate // 1000}k"
+        text = f"{'PASS' if self.ok else 'FAIL'} {rate}, {self.direction}: {self.frames} frames " \
+               f"in {self.seconds:.1f} s"
+        return "\n".join([text, *(f"     {p}" for p in self.problems)])
+
+
+def make_frames(sender: str, count: int, fd: bool) -> list[Frame]:
+    """All kinds of frames, always the same ones for a sender. J4 has even IDs and
+    J5 odd ones: two nodes that send the same ID at once destroy each other's frames."""
+    rng = random.Random(sender)
+    out = []
+    for n in range(count):
+        extended = rng.random() < 0.5
+        can_id = rng.randrange(0x20000000 if extended else 0x800) & ~1 | (sender == "J5")
+        if n % 16 == 15:
+            out.append(Frame(can_id, extended=extended, remote=True))
+            continue
+        is_fd = fd and rng.random() < 0.75
+        length = rng.choice(FD_LENGTHS if is_fd else FD_LENGTHS[:9])
+        data = (n.to_bytes(4, "little") + rng.randbytes(60))[:length]
+        out.append(Frame(can_id, data, extended, is_fd, is_fd and rng.random() < 0.7))
+    return out
+
+
+def compare(what: str, sent: list[Frame], received: list[Frame]) -> list[str]:
+    """What is wrong with the received frames, none = every one came once and in order."""
+    if sent == received:
+        return []
+    missing = Counter(sent) - Counter(received)
+    extra = Counter(received) - Counter(sent)
+    out = []
+    if missing:
+        out.append(f"{what}: {missing.total()} of {len(sent)} frames missing, first "
+                   f"{next(f for f in sent if f in missing)}")
+    if extra:
+        out.append(f"{what}: {extra.total()} frames wrong, doubled or from another node, first "
+                   f"{next(f for f in received if f in extra)}")
+    return out or [f"{what}: wrong order"]
+
+
+def _receive(channel: Channel, count: int) -> list[Frame]:
+    out = []
+    # The last one ends the wait early. Anything after it is too much.
+    while (frame := channel.receive(1.0 if len(out) < count else 0.1)) is not None:
+        out.append(frame)
+    return out
+
+
+def _run(channels: dict[str, Channel], senders: tuple[str, ...], count: int, fd: bool
+         ) -> tuple[float, list[str]]:
+    frames = {name: make_frames(name, count, fd) for name in senders}
+    problems = []
+    for c in channels.values():
+        c.clear()
+    start = time.monotonic()
+    with ThreadPoolExecutor(len(senders)) as pool:
+        jobs = [pool.submit(channels[s].send_all, frames[s]) for s in senders]
+        for job in jobs:
+            try:
+                job.result()
+            except NotAcknowledged as e:
+                problems.append(str(e))
+    seconds = time.monotonic() - start
+    for name, channel in channels.items():
+        other = next(n for n in channels if n != name)
+        expected = frames.get(other, [])
+        problems += compare(f"{name} from {other}", expected, _receive(channel, len(expected)))
+        if channel.error_frames:
+            problems.append(f"{name}: {channel.error_frames} error frames")
+    return seconds, problems
+
+
+def check(frames: int = 500, bit_rates=BIT_RATES, **options) -> Iterator[Result]:
+    """J4 to J5, J5 to J4 and both at once, at each pair of bit rates. J4 and J5
+    must be on one bus and no other node may send. options: see ba2.open()."""
+    for bitrate, data_bitrate in bit_rates:
+        settings = {"bitrate": bitrate, "data_bitrate": data_bitrate, **options}
+        with open("J4", **settings) as j4, open("J5", **settings) as j5:
+            for direction, senders in (("J4 to J5", ("J4",)), ("J5 to J4", ("J5",)),
+                                       ("both at once", ("J4", "J5"))):
+                seconds, problems = _run({"J4": j4, "J5": j5}, senders, frames,
+                                         data_bitrate is not None)
+                yield Result(bitrate, data_bitrate, direction, frames * len(senders),
+                             round(seconds, 3), problems)

@@ -1,0 +1,18 @@
+"""Tests with BusAnalyzer II (BA2): send and receive CAN and CAN FD.
+
+    import ba2
+
+    with ba2.open("J4", database="network.dbc") as j4:
+        j4.send("EngineData", {"EngineSpeed": 3000})
+        j4.wait_for("EngineStatus", {"State": "Running"}, timeout=0.5)
+
+The same script runs on Windows and Linux, see README.md.
+"""
+from .channel import Channel
+from .database import Database
+from .devices import Device, devices, open
+from .errors import Ba2Error, NotAcknowledged, NotReceived
+from .frame import Frame
+
+__all__ = ["Ba2Error", "Channel", "Database", "Device", "Frame",
+           "NotAcknowledged", "NotReceived", "devices", "open"]

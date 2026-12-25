@@ -12,6 +12,7 @@
 
 # Python
 __pycache__/
+*.egg-info/
 
 # Switches for one firmware build (hil/write_build_config.sh)
 ba2_build_config.h
