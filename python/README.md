@@ -87,7 +87,9 @@ Good to know:
 - **Without an acknowledge** BA2 repeats a frame until the channel is closed, so it
   can still go out after `NotAcknowledged`.
 - **Closing** takes BA2 off the bus. On Linux it stays on when the interface was
-  already up with the same settings, or when another program still uses it.
+  already up with the same settings, or when another program still uses it. In the
+  second case nothing takes it off later: run `sudo ip link set dev can0 down`
+  before the bus gets another bit rate.
 - **Several programs** can use a channel at once on Linux, with the same settings.
   Other settings are refused while a program uses it.
 - **Times** come from the clock of the PC, not from BA2 (F10).
