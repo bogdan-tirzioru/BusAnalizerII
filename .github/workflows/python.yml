@@ -1,0 +1,41 @@
+name: Python package
+
+on:
+  push:
+    branches: [master]
+    paths: ["python/**", ".github/workflows/python.yml"]
+  pull_request:
+    paths: ["python/**", ".github/workflows/python.yml"]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        python: ["3.10", "3.13"]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Virtual CAN interface
+        if: runner.os == 'Linux'
+        run: |
+          sudo modprobe vcan || { sudo apt-get update && sudo apt-get install -y "linux-modules-extra-$(uname -r)" && sudo modprobe vcan; }
+          sudo ip link add vcan0 mtu 72 type vcan
+          sudo ip link set vcan0 up
+      - run: pip install -e "./python[test]"
+      - run: python -m pytest -v
+        working-directory: python
+        env:
+          BA2_INTERFACE: virtual
+      - name: The command
+        run: |
+          ba2 check --interface virtual --json
+          ba2 --help
