@@ -5,6 +5,7 @@
 extern "C" {
 #endif
 
+#include "main.h"
 #include "usbd_def.h"
 
 #include <stdint.h>
@@ -12,6 +13,7 @@ extern "C" {
 #define GS_USB_IN_EP                         0x81U
 #define GS_USB_OUT_EP                        0x01U
 #define GS_USB_RECORDS_EP                    0x82U  /* interface 1 */
+#define GS_USB_INTERFACES                    (BA2_HYPERRAM_BUFFERS ? 2U : 1U)
 #define GS_USB_FS_MAX_PACKET_SIZE            64U
 #define GS_USB_HS_MAX_PACKET_SIZE            512U
 #define GS_USB_HOST_FRAME_HEADER_SIZE        12U

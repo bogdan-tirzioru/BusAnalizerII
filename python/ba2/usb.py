@@ -9,8 +9,8 @@ from .timing import Timing
 
 VID, PID = 0x1209, 0x2323
 PRODUCT = "BusAnalyzerII gs_usb"
-HINT = ("Is it plugged in? Windows needs the WinUSB driver for it (F14, not in the firmware yet), "
-        "Linux the rights to the USB device (hil/udev/99-busanalizer-usb.rules)")
+HINT = ("Is it plugged in? Windows needs a firmware with the USB description for Windows "
+        "(docs/WINDOWS.md), Linux the rights to the USB device (hil/udev/99-busanalizer-usb.rules)")
 
 
 def _package():

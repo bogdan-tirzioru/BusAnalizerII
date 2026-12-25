@@ -16,6 +16,8 @@ from .frame import FD_LENGTHS, Frame
 # The order in which sending is brought up (docs/FEATURE_LIST.md, step 1).
 BIT_RATES = ((1_000_000, None), (1_000_000, 2_000_000), (500_000, None), (1_000_000, 5_000_000))
 
+TOO_MANY = 100      # frames from another node, enough to see that there is one
+
 
 @dataclass
 class Result:
@@ -77,8 +79,12 @@ def compare(what: str, sent: list[Frame], received: list[Frame]) -> list[str]:
 
 def _receive(channel: Channel, count: int) -> list[Frame]:
     out = []
-    # The last one ends the wait early. Anything after it is too much.
-    while (frame := channel.receive(1.0 if len(out) < count else 0.1)) is not None:
+    # The last one ends the wait early. Anything after it is too much; a node that
+    # never stops sending must not keep the check waiting.
+    while len(out) < count + TOO_MANY:
+        frame = channel.receive(1.0 if len(out) < count else 0.1)
+        if frame is None:
+            break
         out.append(frame)
     return out
 

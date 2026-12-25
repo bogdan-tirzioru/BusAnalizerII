@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Trigger recordings and SD card logs of BusAnalizerII (stdlib only, Linux).
+"""Trigger recordings and SD card logs of BusAnalizerII, on Linux and Windows.
 
 BA2 records all CAN traffic into its HyperRAM and stops some time after a
 trigger, so the frames before and after it can be read. It works while can0
@@ -18,12 +18,12 @@ The log has the format of `candump -L` (can0 = J4, can1 = J5), so canplayer and
 SavvyCAN open it. Times are seconds since BA2 was switched on. Bus errors and
 the trigger are listed on the screen and in out.log.events.txt.
 
-Needs write access to the USB device: hil/udev/99-busanalizer-usb.rules, or
-sudo.
+Linux: needs nothing but Python, and write access to the USB device:
+hil/udev/99-busanalizer-usb.rules, or sudo. Windows: needs the package in python/
+(pip install ./python) and firmware with the USB description for Windows.
 """
 import argparse
 import ctypes
-import fcntl
 import glob
 import os
 import struct
@@ -36,6 +36,7 @@ RECORD = 72
 STATUS, ARM, FORCE, READ, DISARM = 0x60, 0x61, 0x62, 0x63, 0x64
 READ_BYTES = 56 * RECORD
 RECORDS_INTERFACE, RECORDS_EP = 1, 0x82
+RECORDS_GUID = "{cd7bba7e-63aa-4d2e-8c57-df1222a6e727}"   # usbd_gs_winusb.c
 STATES = ("off", "armed", "triggered", "done")
 CAUSES = {0: "forced", 1: "bus error", 2: "ID"}
 SD_STATES = ("idle", "no card", "ready", "logging", "error")
@@ -68,11 +69,7 @@ USBDEVFS_BULK = (3 << 30) | (ctypes.sizeof(BulkTransfer) << 16) | (ord("U") << 8
 USBDEVFS_CLAIMINTERFACE = (2 << 30) | (4 << 16) | (ord("U") << 8) | 15
 
 
-class Device:
-    FIELDS = ("magic version state cause channel records index lost usb_used usb_max "
-              "usb_spilled usb_lost sd_state sd_used sd_max sd_kib sd_lost dma_errors")
-    FORMAT = "<I4B13I"
-
+class LinuxUsb:
     def __init__(self):
         for d in glob.glob("/sys/bus/usb/devices/*"):
             if (self._sys(d, "idVendor"), self._sys(d, "idProduct")) == (VID, PID) \
@@ -96,13 +93,66 @@ class Device:
         except OSError:
             return ""
 
-    def control(self, direction_in, request, value=0, index=0, data=b"", length=0):
+    def control(self, direction_in, request, value, index, data, length):
+        import fcntl
         buf = ctypes.create_string_buffer(bytes(data), max(length, len(data), 1))
         t = ControlTransfer((0x80 if direction_in else 0) | 0x40, request, value, index,
                             length if direction_in else len(data), 2000,
                             ctypes.cast(buf, ctypes.c_void_p))
         n = fcntl.ioctl(self.fd, USBDEVFS_CONTROL, t)
         return buf.raw[:n] if direction_in else b""
+
+    def claim(self):
+        import fcntl
+        fcntl.ioctl(self.fd, USBDEVFS_CLAIMINTERFACE, struct.pack("I", RECORDS_INTERFACE))
+
+    def bulk(self, size):
+        import fcntl
+        buf = ctypes.create_string_buffer(size)
+        t = BulkTransfer(RECORDS_EP, size, 2000, ctypes.cast(buf, ctypes.c_void_p))
+        n = fcntl.ioctl(self.fd, USBDEVFS_BULK, t)     # fills buf
+        return buf.raw[:n]
+
+
+class WindowsUsb:
+    """Opens only the interface for recordings, so a CAN program can use the other
+    one meanwhile."""
+
+    def __init__(self):
+        try:
+            from python_can_gs_usb_fd import _winusb
+        except ImportError:
+            raise Ba2Error("the package ba2 is missing: pip install ./python") from None
+        found = _winusb.list_interfaces(RECORDS_GUID)
+        if not found:
+            raise Ba2Error("no BusAnalizerII found, or its firmware is from before the "
+                           "USB description for Windows")
+        if len(found) > 1:
+            raise Ba2Error("several BusAnalizerII are connected, unplug the others")
+        self.usb = _winusb.WinUsbInterface(found[0])
+
+    def control(self, direction_in, request, value, index, data, length):
+        answer = self.usb.ctrl_transfer((0x80 if direction_in else 0) | 0x40, request, value,
+                                        index, length if direction_in else data, 2000)
+        return bytes(answer) if direction_in else b""
+
+    def claim(self):
+        pass
+
+    def bulk(self, size):
+        return bytes(self.usb.read(RECORDS_EP, size, 2000))
+
+
+class Device:
+    FIELDS = ("magic version state cause channel records index lost usb_used usb_max "
+              "usb_spilled usb_lost sd_state sd_used sd_max sd_kib sd_lost dma_errors")
+    FORMAT = "<I4B13I"
+
+    def __init__(self):
+        self.usb = WindowsUsb() if sys.platform == "win32" else LinuxUsb()
+
+    def control(self, direction_in, request, value=0, index=0, data=b"", length=0):
+        return self.usb.control(direction_in, request, value, index, data, length)
 
     def status(self):
         size = struct.calcsize(self.FORMAT)
@@ -134,17 +184,12 @@ class Device:
 
     def read(self, records, meanwhile=None):
         """All records of a finished recording; calls meanwhile() now and then."""
-        fcntl.ioctl(self.fd, USBDEVFS_CLAIMINTERFACE,
-                    struct.pack("I", RECORDS_INTERFACE))
-        buf = ctypes.create_string_buffer(READ_BYTES)
-        bulk = BulkTransfer(RECORDS_EP, READ_BYTES, 2000,
-                            ctypes.cast(buf, ctypes.c_void_p))
+        self.usb.claim()
         out = bytearray()
         while len(out) < records * RECORD:
             n = len(out) // RECORD
             self.control(False, READ, n & 0xFFFF, n >> 16)
-            size = fcntl.ioctl(self.fd, USBDEVFS_BULK, bulk)
-            part = buf.raw[:size]
+            part = self.usb.bulk(READ_BYTES)
             if not part or len(part) % RECORD:
                 raise Ba2Error(f"short answer ({len(part)} bytes) at record {n}")
             out += part

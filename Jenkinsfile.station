@@ -1,0 +1,64 @@
+// Tests the BA2 that is connected to one PC, on Windows or Linux (F14): the same
+// steps and the same scripts on both. It does not build or flash: the firmware
+// is the one on the board. How to set it up: docs/WINDOWS.md
+def run(String windows, String linux = windows) {
+  if (isUnix()) { sh linux } else { bat windows }
+}
+
+pipeline {
+  agent none
+
+  options {
+    timestamps()
+    disableConcurrentBuilds()
+    buildDiscarder(logRotator(numToKeepStr: '20'))
+    skipDefaultCheckout(true)
+  }
+
+  parameters {
+    string(name: 'STATION', defaultValue: 'ba2-windows',
+           description: 'Label of the Jenkins node with the BA2, for example ba2-windows or built-in')
+    string(name: 'GIT_REF', defaultValue: '*/master', description: 'Git branch pattern or refs/tags/<tag>')
+    choice(name: 'INTERFACE', choices: ['default', 'usb', 'socketcan'],
+           description: 'Way to BA2. default: usb on Windows, socketcan on Linux')
+    string(name: 'SUITE', defaultValue: 'smoke', description: 'Receive tests, a name from hil/suites')
+    booleanParam(name: 'NO_GENERATOR', defaultValue: false,
+           description: 'No CAN generator on the bus: leave out the receive tests')
+  }
+
+  stages {
+    stage('Test') {
+      agent { label params.STATION }
+      steps {
+        timeout(time: 60, unit: 'MINUTES') {
+          deleteDir()
+          checkout([$class: 'GitSCM', branches: [[name: params.GIT_REF]],
+            userRemoteConfigs: [[
+              url: 'https://github.com/bogdan-tirzioru/BusAnalizerII.git',
+              credentialsId: 'github-bogdan-read',
+              refspec: '+refs/heads/*:refs/remotes/origin/* +refs/tags/*:refs/tags/*'
+            ]]])
+          script {
+            if (!(params.SUITE ==~ /\w+/)) { error("bad SUITE '${params.SUITE}'") }
+            def args = "--out hil-out --suite ${params.SUITE}"
+            if (params.INTERFACE != 'default') { args += " --interface ${params.INTERFACE}" }
+            if (params.NO_GENERATOR) { args += ' --no-generator' }
+            run('py -3 -m venv venv', 'python3 -m venv venv')
+            run('venv\\Scripts\\python -m pip install --quiet ./python[usb] pytest pyserial',
+                "venv/bin/python -m pip install --quiet './python[usb]' pytest pyserial")
+            // On Linux not at the same time as hil/run_hil.sh, which has the same lock.
+            run("venv\\Scripts\\python hil\\station.py ${args}",
+                "[ -e /tmp/busanalizer-hil.lock ] || (umask 000; : > /tmp/busanalizer-hil.lock); " +
+                "exec 9< /tmp/busanalizer-hil.lock; flock -w 900 9 && venv/bin/python hil/station.py ${args}")
+          }
+        }
+      }
+      post {
+        always {
+          junit testResults: 'hil-out/*.xml', allowEmptyResults: true
+          archiveArtifacts artifacts: 'hil-out/**', allowEmptyArchive: true
+        }
+      }
+    }
+  }
+}

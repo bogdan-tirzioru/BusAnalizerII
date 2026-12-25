@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Find the rig's devices by what they are, not by which USB port they are in.
 
-  find_rig.py cangen
+  find_rig.py cangen            (also on Windows, with the package pyserial)
       Print the serial port of the CAN generator (BA1): its own USB port,
       found by the product name, or with older firmware the only CH340
       (1a86:7523) connected. Fails when there is none or more than one.
@@ -28,6 +28,7 @@ import time
 
 CH340 = ("1a86", "7523")
 CANGEN_PRODUCT = "BusAnalizer CAN generator"  # generator_CAN usbd_desc.c
+CANGEN_USB = (0x1209, 0x0001)                 # the same, Windows shows no names
 SEGGER_VID = "1366"
 DEV_ID_H735 = 0x483  # STM32H72x/H73x; BA1 is an STM32H750, 0x450
 DBGMCU_IDCODE = 0x5C001000
@@ -65,41 +66,54 @@ def stable_name(tty):
     return f"/dev/{tty}"
 
 
-def cmd_cangen(_args):
-    found = []
+def serial_ports():
+    """([ports of the generator's own USB], [CH340 ports])"""
+    if sys.platform == "win32":
+        from serial.tools import list_ports
+        ids = [((p.vid, p.pid), p.device) for p in sorted(list_ports.comports())]
+        ch340 = tuple(int(x, 16) for x in CH340)
+        return [d for i, d in ids if i == CANGEN_USB], [d for i, d in ids if i == ch340]
+    own, ch340 = [], []
     for path in sorted(glob.glob("/sys/class/tty/ttyACM*")):
         tty = os.path.basename(path)
         d = usb_parent(tty)
         if d and read(f"{d}/product") == CANGEN_PRODUCT:
-            found.append(stable_name(tty))
-    if len(found) == 1:
-        print(found[0])
-        return 0
-    if found:
-        say(f"ERROR: {len(found)} CAN generators connected. Unplug the others "
-            "or set HIL_CANGEN_PORT to one of:")
-        for name in found:
-            say(f"  {name}")
-        return 1
-
+            own.append(stable_name(tty))
     for path in sorted(glob.glob("/sys/class/tty/ttyUSB*")):
         tty = os.path.basename(path)
         d = usb_parent(tty)
         if d and (read(f"{d}/idVendor"), read(f"{d}/idProduct")) == CH340:
-            found.append(stable_name(tty))
+            ch340.append(stable_name(tty))
+    return own, ch340
+
+
+def find_cangen():
+    """Port of the CAN generator, or None after saying why."""
+    own, ch340 = serial_ports()
+    found = own or ch340
     if len(found) == 1:
-        print(found[0])
-        return 0
+        return found[0]
     if not found:
         say("ERROR: CAN generator not found: neither its own USB port nor a "
             "CH340 (1a86:7523) serial port. "
             "Plug it in, or replug it.")
+        return None
+    if own:
+        say(f"ERROR: {len(found)} CAN generators connected. Unplug the others "
+            "or set HIL_CANGEN_PORT to one of:")
     else:
         say(f"ERROR: {len(found)} CH340 serial ports, cannot tell which one is "
             "the CAN generator. Unplug the others or set HIL_CANGEN_PORT to one of:")
-        for name in found:
-            say(f"  {name}")
-    return 1
+    for name in found:
+        say(f"  {name}")
+    return None
+
+
+def cmd_cangen(_args):
+    port = find_cangen()
+    if port:
+        print(port)
+    return 0 if port else 1
 
 
 # ---- J-Link -------------------------------------------------------------

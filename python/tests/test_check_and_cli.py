@@ -5,7 +5,7 @@ from conftest import EXAMPLES
 
 import ba2
 from ba2 import Frame
-from ba2.check import compare, make_frames
+from ba2.check import TOO_MANY, _receive, compare, make_frames
 from ba2.cli import main
 
 DBC = ["-d", str(EXAMPLES / "network.dbc")]
@@ -28,6 +28,14 @@ def test_compare_finds_every_kind_of_fault():
     assert "1 frames wrong, doubled" in compare("x", frames, frames[:7] + frames[6:])[0]
     assert compare("x", frames, [frames[1], frames[0], *frames[2:]]) == ["x: wrong order"]
     assert len(compare("x", frames, [Frame(1, b"\1"), *frames[1:]])) == 2
+
+
+def test_check_ends_while_another_node_keeps_sending():
+    class Busy:
+        def receive(self, timeout):
+            return Frame(1)
+
+    assert len(_receive(Busy(), 10)) == 10 + TOO_MANY
 
 
 def test_two_senders_never_use_the_same_id():

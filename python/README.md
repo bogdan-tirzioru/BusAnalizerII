@@ -5,14 +5,14 @@ DBC and ARXML files (F19, F32). The same script runs on Linux and Windows, by
 hand and in Jenkins.
 
 State: 2026-12-25. Passed on the board on Linux, through `can0`/`can1` and by direct USB
-(`interface="usb"`): 88,000 frames each between J4 and J5, none lost or wrong. **Windows has
-not run with the board yet.**
+(`interface="usb"`): 88,000 frames each between J4 and J5, none lost or wrong. On Windows 11 the same
+checks passed on 2026-12-26.
 
 | | Linux | Windows |
 | --- | --- | --- |
 | Way to BA2 | SocketCAN (`can0`, `can1`) | [python-can-gs-usb-fd](https://pypi.org/project/python-can-gs-usb-fd/), installed with the package |
-| Receive | with any firmware since 2026-12-21 | needs the USB description for Windows in the firmware (F14, not done yet) |
-| Send | with firmware from 2026-12-25 or later, see [docs/CAN_SENDING.md](../docs/CAN_SENDING.md) | the same, and F14 |
+| Receive | with any firmware since 2026-12-21 | needs firmware with the USB description for Windows, see [docs/WINDOWS.md](../docs/WINDOWS.md) |
+| Send | with firmware from 2026-12-25 or later, see [docs/CAN_SENDING.md](../docs/CAN_SENDING.md) | the same |
 
 ## Install
 

@@ -258,3 +258,13 @@ Rules live in `hil/expect/<profile>.rules`; see the top of `check_log.py` for
 the syntax (`require`, `forbid`, `order`, `min_last`, `max_last`, `max_all`,
 `start`, `include`, `stop`). A new profile needs only a new `.rules` file and its name
 added to `HIL_PROFILE` in the Jenkinsfile.
+
+## The same test on Windows and Linux
+
+`hil/station.py` tests the BA2 that is connected to a PC, on either system: it is
+found, sends at all bit rates, handles signals by name, and receives the frames of
+the generator (`can_suite.py`). It doesn't flash. `Jenkinsfile.station` runs it as
+a Jenkins job. Setup: [docs/WINDOWS.md](../docs/WINDOWS.md).
+
+`python3 hil/winusb_desc.py` (with pyusb) reads the USB description for Windows
+from a connected BA2 and checks it, also under Linux.
