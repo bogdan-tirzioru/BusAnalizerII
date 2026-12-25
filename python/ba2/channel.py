@@ -169,7 +169,7 @@ class Channel:
 
     def _no_answer(self, what: str) -> str:
         return (f"{self.name} {what}. Possible causes: no other node is on the bus or it has "
-                "other bit rates, the wiring, or a BA2 firmware without BA2_ENABLE_CAN_TX=1. "
+                "other bit rates, the wiring, or a BA2 firmware that can't send (before 2026-12-25). "
                 "BA2 keeps trying until the channel is closed")
 
     # ---- receiving

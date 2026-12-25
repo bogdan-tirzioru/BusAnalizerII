@@ -10,7 +10,7 @@ State: 2026-12-25. Tested with a simulated BA2 only, **not yet with the board**.
 | --- | --- | --- |
 | Way to BA2 | SocketCAN (`can0`, `can1`) | [python-can-gs-usb-fd](https://pypi.org/project/python-can-gs-usb-fd/), installed with the package |
 | Receive | with any firmware since 2026-12-21 | needs the USB description for Windows in the firmware (F14, not done yet) |
-| Send | needs firmware with `BA2_ENABLE_CAN_TX=1` ([PR #35](https://github.com/bogdan-tirzioru/BusAnalizerII/pull/35)) | the same, and F14 |
+| Send | with firmware from 2026-12-25 or later, see [docs/CAN_SENDING.md](../docs/CAN_SENDING.md) | the same, and F14 |
 
 ## Install
 

@@ -93,7 +93,7 @@ def open(connector: str = "J4", *, bitrate: int = 1_000_000,
     device = _find(serial, _interface(interface), connector, wait)
     if device.can_send is False and not listen_only:
         raise Ba2Error("the firmware of this BA2 can only listen. Open it with listen_only=True, "
-                       "or build the firmware with BA2_ENABLE_CAN_TX=1")
+                       "or flash firmware that can send (master since 2026-12-25)")
     name, on_close = device.channels[connector], None
     try:
         if device.interface == "virtual":

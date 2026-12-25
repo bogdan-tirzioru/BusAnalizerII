@@ -132,7 +132,7 @@ def test_nobody_acknowledges(board):
 def test_firmware_that_only_listens(board):
     board.can_send = False
     with ba2.open("J4", interface="usb") as j4, ba2.open("J5", interface="usb"):
-        with pytest.raises(NotAcknowledged, match="BA2_ENABLE_CAN_TX=1"):
+        with pytest.raises(NotAcknowledged, match="firmware that can't send"):
             j4.send(1, confirm=0.1)
 
 

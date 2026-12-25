@@ -38,8 +38,8 @@ def find() -> list[tuple[str, dict[int, str], bool | None]]:
         usb = os.path.dirname(os.path.realpath(os.path.join(net, "device")))
         if PRODUCT not in _read(usb, "product"):
             continue
-        # Only firmware that can send asks for more than 100 mA. It has no
-        # better sign yet (F13).
+        # Firmware that can't send asks for 100 mA, the other for 500 mA. There
+        # is no better sign yet (F13).
         power = _read(usb, "bMaxPower")
         can_send = None if not power else power != "100mA"
         entry = found.setdefault(usb, (_read(usb, "serial"), {}, can_send))
