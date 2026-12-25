@@ -170,7 +170,7 @@ void Error_Handler(void);
  *    and can send. With "listen-only on" it stays as silent as before.
  * 0: BA2 can never send. A channel opened without listen-only does not start,
  *    but Linux gets no error and shows it as up.
- * Off until it has passed on the board (hil profile can_tx turns it on).
+ * Passed on Rev B #1 on 2026-12-25 (hil profile can_tx, which turns it on).
  */
 #ifndef BA2_ENABLE_CAN_TX
 #define BA2_ENABLE_CAN_TX        0

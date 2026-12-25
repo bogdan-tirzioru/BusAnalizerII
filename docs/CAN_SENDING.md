@@ -1,8 +1,11 @@
 # Sending CAN frames (F1)
 
-State: 2026-12-25. Tested on a PC with a simulated bus only. **Not yet run on the
-board**, so it is switched off in the normal firmware (`BA2_ENABLE_CAN_TX` 0 in
-`main.h`).
+State: 2026-12-25. Passed on Rev B board #1 (Jenkins builds 215 to 217): J4 to J5,
+J5 to J4 and both at once at classic 1M, FD 1M/2M, classic 500k and FD 1M/5M,
+16,000 frames each way per build, none lost. Not tested yet: sending while
+another node loads the bus, and long runs.
+
+It is switched off in the normal firmware (`BA2_ENABLE_CAN_TX` 0 in `main.h`).
 
 ## Use on Linux
 
@@ -38,6 +41,9 @@ listen-only off`, and `cansend can0 123##1112233` (`##1` = with rate switch).
 - After 32 failed attempts in a row the CAN controller leaves the bus (bus-off).
   BA2 joins again after 100 ms and continues with the same frame. So frames can
   come late after a bus fault. Close the channel to drop them.
+- Two nodes must not send different frames with the same ID at the same time.
+  They collide again and again until one goes bus-off. This also holds for J4
+  and J5 on one bus.
 - Trigger recordings and SD logs contain the sent frames too. A trigger on an ID
   also reacts to a sent frame.
 
