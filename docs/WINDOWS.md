@@ -1,7 +1,9 @@
 # BA2 on Windows (F14)
 
-State: 2026-12-25. Passed on the board from Linux, through SocketCAN and over direct USB,
-which is the way of Windows. **Not tried on a Windows PC yet.**
+State: 2026-12-26. On Windows 11 with the board: Windows loads its own drivers, J4 and
+J5 send and receive at FD 1M/5M and classic 1M (80,000 frames in a row, none lost),
+trigger recordings work, also beside a CAN program, and the CAN generator's full load
+arrives complete. Still to run there: `station.py` as a whole and the Jenkins job.
 
 ## Use it
 
@@ -36,10 +38,18 @@ which is the way of Windows. **Not tried on a Windows PC yet.**
 | `hil/station.py`, `hil/can_suite.py` | yes |
 | Flashing with the J-Link, firmware build, BA2 console checks (`run_hil.sh`) | no, on the Linux PC |
 
+**CAN generator (BA1):** its USB port works on Windows only with firmware that has
+`usbd_cdc_windows.c`. Older firmware shows a COM port with code 10.
+
 If Windows shows an unknown device or a warning sign: in Device Manager, uninstall
 the device and plug it in again. It may still remember firmware without the
 description. A driver installed by hand, for example with Zadig, has to be removed
-too.
+too, because Windows prefers it. `pnputil /enum-devices /connected /drivers` shows
+its name, such as `oem163.inf`. Then, as administrator:
+
+```
+pnputil /delete-driver oem163.inf /uninstall
+```
 
 ## Jenkins
 
