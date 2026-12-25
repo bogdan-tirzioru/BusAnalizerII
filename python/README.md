@@ -14,7 +14,7 @@ State: 2026-12-25. Tested with a simulated BA2 only, **not yet with the board**.
 
 ## Install
 
-Python 3.10 or newer, in the folder of the repository:
+Python 3.11 or newer, in the folder of the repository:
 
 ```bash
 pip install ./python

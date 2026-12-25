@@ -7,10 +7,11 @@ name = "ba2"
 version = "0.1.0"
 description = "Tests that send and receive CAN and CAN FD through BusAnalyzer II (BA2)"
 readme = "README.md"
-requires-python = ">=3.10"
+requires-python = ">=3.11"
 dependencies = [
-    "python-can>=4.6,<5",
-    "cantools>=40",
+    # 4.6 refuses the fine bit timing of BA2 for classic CAN.
+    "python-can>=4.7,<5",
+    "cantools>=46",
     # Windows reaches BA2 through this package. It is young, so its version is
     # fixed: look at the changes before raising it.
     "python-can-gs-usb-fd==0.2.0; sys_platform == 'win32'",
