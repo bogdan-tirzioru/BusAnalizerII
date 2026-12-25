@@ -131,7 +131,9 @@ with ba2.EmulatedEcu("network.dbc", data_bitrate=2_000_000) as ecu:
   needed at the end.
 
 [examples/test_emulated_ecu.py](examples/test_emulated_ecu.py) tests all of it with both
-boards. `ba2 ecu status` sends a single command to BA1.
+boards. It passed on Windows on 2026-12-26: three runs with 52 tests each, none failed. It has not
+run on Linux with the boards yet. The PC saw an answer that was set to 20 ms after 11 to 31 ms,
+because the times come from the PC (F10). So don't test single answers more closely than that. `ba2 ecu status` sends a single command to BA1.
 
 ## Command
 
