@@ -18,6 +18,7 @@ New issues get the next free ID and go under **To be reviewed** until confirmed.
 | HW-001 | Rev B | MCU power / USB FS | VDD33USB (pin 91) and VDD50USB (pin 90) unconnected | Review (design check) | Open | Rev C |
 | HW-002 | Rev B | CAN1 isolation | CAN1 isolation barrier bridged by planes and traces | Review, confirmed by designer | Open | Rev C |
 | HW-005 | Rev B | USB ESD / EMC | No USB ESD protection | Review, confirmed by designer | Open | Rev C |
+| HW-014 | Rev B | CAN2 transceiver | U2 must be a TJA1044 variant with VIO on pin 5; the fitted TJA1044GT/3 is the right part | Review (pin audit), confirmed by designer | Verified (closed 2026-12-24) | None needed |
 | HW-015 | Rev B | CAN1 isolation power | ADM3055E VCC (pin 3) has no decoupling; isoPower converter does not start | Hardware | Open (reworked on #1) | Rev B rework, Rev C |
 
 **To be reviewed**
@@ -31,7 +32,6 @@ New issues get the next free ID and go under **To be reviewed** until confirmed.
 | HW-009 | Rev B | BOM | BOM values missing or mismatched (R5, Q3, Res2 lines, IC1 order code) | Review | Open | Rev B build |
 | HW-012 | Rev B | USB VBUS sense | USB3300 VBUS sense taken from shared +5V; FS port has no VBUS sense | Review (pin audit) | Open | Rev C |
 | HW-013 | Rev B | USB3300 power | VDDA1.8 (IC2 pin 29) missing 0.1 µF in parallel with 4.7 µF | Review (pin audit) | Open | Rev C |
-| HW-014 | Rev B | CAN2 transceiver | U2 must be a TJA1044 variant with VIO on pin 5; right part fitted on #1 | Review (pin audit) | Open (checked on #1) | Rev B build |
 | HW-016 | Rev B | CAN FD 5 Mbit/s | HyperRAM signals disturb CAN reception: 0.1–4 % of CAN FD frames lost at 5 Mbit/s with fast HyperRAM pins | Hardware (HIL) | Open (firmware workaround) | Rev C |
 | HW-017 | Rev B | CAN2 ESD protection | C43 behind D3 disturbs the first frame after a pause on CAN FD with 4 and 5 Mbit/s | Hardware (HIL) | Open (C43 removed on #1) | Rev C |
 | HW-018 | Rev B | CAN receive after bus errors | Frames can be missed right after a bus error that comes at an unlucky moment | Hardware (HIL) | Open | To be decided |
@@ -47,7 +47,7 @@ New issues get the next free ID and go under **To be reviewed** until confirmed.
 
 ## Confirmed
 
-Issues confirmed by Bogdan (on hardware or by design check). These will be fixed in Rev C.
+Issues confirmed by Bogdan (on hardware or by design check). The open ones will be fixed in Rev C.
 
 ### HW-001 — VDD33USB (pin 91) and VDD50USB (pin 90) unconnected
 
@@ -86,6 +86,17 @@ Issues confirmed by Bogdan (on hardware or by design check). These will be fixed
 - **Fix for next revision:**
   - [ ] Add a low-capacitance USB ESD array at the connector(s).
 - **Status:** Open (planned for Rev C)
+
+### HW-014 — TJA1044 variant must have a VIO pin
+
+- **Board:** Rev B
+- **Found:** 2026-11-29, pin-by-pin audit
+- **Source:** Review (BOM), confirmed by Bogdan on 2026-12-24
+- **Problem:** U2 is wired with VCC (pin 3) = +5V and pin 5 = +3V3 (VIO in the schematic). Only the VIO variants of the TJA1044 (TJA1044GT/3, TJA1044BT and TJA1044D) use pin 5 as VIO. On the plain TJA1044T and TJA1044GT, pin 5 is not connected. The TJA1044T is also only specified up to 1 Mbit/s. Sources: NXP TJA1044 data sheet and application hints AH1308.
+- **Impact:** With a non-VIO part, RXD swings to 5 V (PF6 is 5 V tolerant, so it survives) and the 3.3 V TXD high level from PF7 may be below the transceiver's input threshold. CAN2 could fail to transmit.
+- **Resolution:** Bogdan confirmed on 2026-12-24 that the fitted part is the right one. U2 on board #1 is marked A1044G3, which sellers list as TJA1044GT/3: it has VIO on pin 5 and is specified up to 5 Mbit/s. No board change is needed.
+- **When ordering parts again:** order TJA1044GT/3. The pin audit found 771-TJA1044DT0Z in the BOM. That is also a VIO variant (AH1308), but its data rate is unclear: a distributor gives 5 Mbit/s, NXP's product page mentions 2 Mbit/s.
+- **Status:** Verified (closed 2026-12-24)
 
 ### HW-015 — ADM3055E VCC has no decoupling, isolated supply does not start
 
@@ -191,19 +202,6 @@ Issues found in design reviews and not yet confirmed. Review each one; move it t
 - **Fix for next revision:**
   - [ ] Add 100 nF at pin 29.
 - **Status:** Open
-
-### HW-014 — TJA1044 variant must have a VIO pin
-
-- **Board:** Rev B
-- **Found:** 2026-11-29, pin-by-pin audit
-- **Source:** Review (BOM)
-- **Problem:** U2 is wired with VCC (pin 3) = +5V and pin 5 = +3V3 (VIO in the schematic). Only the VIO variants of the TJA1044 (TJA1044GT/3, TJA1044BT and TJA1044D) use pin 5 as VIO. On the plain TJA1044T and TJA1044GT, pin 5 is not connected. The TJA1044T is also only specified up to 1 Mbit/s. Sources: NXP TJA1044 data sheet and application hints AH1308.
-- **Impact:** With a non-VIO part, RXD swings to 5 V (PF6 is 5 V tolerant, so it survives) and the 3.3 V TXD high level from PF7 may be below the transceiver's input threshold. CAN2 could fail to transmit.
-- **Fix:**
-  - [ ] Before assembly, confirm the ordered part has VIO on pin 5. If not, order a TJA1044GT/3 (or another VIO variant).
-  - [ ] Correct the BOM. It orders 771-TJA1044DT0Z, a VIO variant according to AH1308. Its data rate is unclear: a distributor gives 5 Mbit/s, NXP's product page mentions 2 Mbit/s.
-- **Board #1 (2026-12-23):** U2 is marked A1044G3. Sellers list that marking as TJA1044GT/3, which has VIO and is specified up to 5 Mbit/s.
-- **Status:** Open (right part on #1, BOM not corrected)
 
 ### HW-016 — CAN FD frames lost at 5 Mbit/s data rate
 
