@@ -4,7 +4,9 @@ Tests that send and receive CAN and CAN FD through BA2, with signal names from
 DBC and ARXML files (F19, F32). The same script runs on Linux and Windows, by
 hand and in Jenkins.
 
-State: 2026-12-25. Tested with a simulated BA2 only, **not yet with the board**.
+State: 2026-12-25. On Linux, direct USB (`interface="usb"`) passed on the board: 88,000
+frames between J4 and J5, none lost or wrong. **The normal way through `can0`/`can1` and
+Windows have not run with the board yet.**
 
 | | Linux | Windows |
 | --- | --- | --- |
@@ -114,7 +116,7 @@ setup problem. `ba2 receive` only listens, unless `--acknowledge` is given.
   counters (F21), BLF files (F7).
 - `interface="usb"` on Linux takes BA2 away from the Linux driver. `can0` and `can1`
   come back when it is plugged in again.
-- On Windows only one program can use a BA2 at a time.
+- With direct USB (always on Windows) only one program can use a BA2 at a time.
 
 ## Tests of the package
 
