@@ -40,4 +40,24 @@ with tempfile.TemporaryDirectory() as d:
     assert len(open(d + "/x.log").readlines()) == 4
     assert "TRIGGER  frame can1 1ABCDEF0" in open(d + "/x.log.events.txt").read()
 assert struct.calcsize(ba2.Device.FORMAT) == 60
+
+def test_linux_bulk():
+    """The kernel writes the records into the buffer during the ioctl."""
+    import ctypes
+    import fcntl
+
+    def ioctl(fd, request, transfer):
+        ctypes.memmove(transfer.data, b"\x5a" * 72, 72)
+        return 72
+
+    real, fcntl.ioctl = fcntl.ioctl, ioctl
+    try:
+        usb = ba2.LinuxUsb.__new__(ba2.LinuxUsb)
+        usb.fd = 0
+        assert usb.bulk(ba2.READ_BYTES) == b"\x5a" * 72
+    finally:
+        fcntl.ioctl = real
+
+
+test_linux_bulk()
 print("ba2_capture: all tests passed")

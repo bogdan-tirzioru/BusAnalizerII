@@ -110,7 +110,8 @@ class LinuxUsb:
         import fcntl
         buf = ctypes.create_string_buffer(size)
         t = BulkTransfer(RECORDS_EP, size, 2000, ctypes.cast(buf, ctypes.c_void_p))
-        return buf.raw[:fcntl.ioctl(self.fd, USBDEVFS_BULK, t)]
+        n = fcntl.ioctl(self.fd, USBDEVFS_BULK, t)     # fills buf
+        return buf.raw[:n]
 
 
 class WindowsUsb:

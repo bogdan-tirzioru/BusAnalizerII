@@ -1,6 +1,7 @@
 # BA2 on Windows (F14)
 
-State: 2026-12-25. Written and checked on Linux. **Not tried on a Windows PC yet.**
+State: 2026-12-25. Passed on the board from Linux, through SocketCAN and over direct USB,
+which is the way of Windows. **Not tried on a Windows PC yet.**
 
 ## Use it
 
