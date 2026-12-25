@@ -1,0 +1,22 @@
+# Console checks for the can_tx profile: firmware with BA2_ENABLE_CAN_TX=1.
+# The frames themselves are checked from Linux by hil/can_tx_check.py.
+order    USB: starting HS/ULPI initialization
+order    USB: class gs_usb \(SocketCAN\)
+order    USB: HS/ULPI initialization complete
+require  BusAnalyzerII console ready
+require  Device ID\s*:\s*0x483
+require  CAN TX\s*: ON
+require  USB state: configured, speed=HS
+require  gs_usb ch0 \(J4\): start normal (FD|classic) OK
+require  gs_usb ch1 \(J5\): start normal (FD|classic) OK
+require  CANTX J4 sent=[1-9]
+require  CANTX J5 sent=[1-9]
+require  CAN rx=\d+
+forbid   CANTX .*(rejected|busOff)=[1-9]
+forbid   HRBUF .*(usbLost|trigLost|dmaErr)=[1-9]
+forbid   \bFAIL
+forbid   STUCK
+forbid   GSUSB .*drop=[1-9]
+forbid   GSUSB .*fifoLost=[1-9]
+forbid   GSUSB .*ctrlOvf=[1-9]
+forbid   (?i)hardfault|error_handler|assert_failed|Wrong parameters

@@ -1,6 +1,7 @@
 #include "can_sniffer.h"
 
 #include "can_capture_buffer.h"
+#include "can_tx.h"
 #include "console.h"
 #include "main.h"
 
@@ -64,6 +65,10 @@ extern FDCAN_HandleTypeDef hfdcan3;
 #define CAN_RX_FIFO_ELEMENTS   64U
 #define CAN1_MSG_RAM_OFFSET    0U
 #define CAN2_MSG_RAM_OFFSET    1280U
+#if BA2_CAN_TX
+_Static_assert((CAN_RX_FIFO_ELEMENTS * 18U) + (CAN_TX_HW_ELEMENTS * 20U) <=
+               CAN2_MSG_RAM_OFFSET, "message RAM of one channel");
+#endif
 
 #if BA2_ENABLE_CAN_ISO
 extern FDCAN_HandleTypeDef hfdcan1;
@@ -98,6 +103,13 @@ static uint64_t time_offset_us;
 #if BA2_HYPERRAM_BUFFERS
 static uint64_t last_time_marker_us;
 static bool have_time_marker;
+#endif
+
+#if BA2_CAN_TX
+static uint8_t CAN_Sniffer_ChannelNumber(const CAN_SnifferChannel *ctx)
+{
+  return (uint8_t)(CAN_SNIFFER_CHANNEL_1 + (ctx - channels));
+}
 #endif
 
 static CAN_SnifferChannel *CAN_Sniffer_GetChannel(uint8_t channel)
@@ -295,11 +307,17 @@ static bool CAN_Sniffer_ConfigureChannel(CAN_SnifferChannel *ctx,
   hfdcan->Init.RxFifo1ElmtSize = FDCAN_DATA_BYTES_8;
   hfdcan->Init.RxBuffersNbr = 0U;
   hfdcan->Init.RxBufferSize = FDCAN_DATA_BYTES_8;
-  hfdcan->Init.TxEventsNbr = 0U;
   hfdcan->Init.TxBuffersNbr = 0U;
-  hfdcan->Init.TxFifoQueueElmtsNbr = 0U;
   hfdcan->Init.TxFifoQueueMode = FDCAN_TX_FIFO_OPERATION;
+#if BA2_CAN_TX
+  hfdcan->Init.TxEventsNbr = CAN_TX_HW_ELEMENTS;
+  hfdcan->Init.TxFifoQueueElmtsNbr = CAN_TX_HW_ELEMENTS;
+  hfdcan->Init.TxElmtSize = FDCAN_DATA_BYTES_64;
+#else
+  hfdcan->Init.TxEventsNbr = 0U;
+  hfdcan->Init.TxFifoQueueElmtsNbr = 0U;
   hfdcan->Init.TxElmtSize = FDCAN_DATA_BYTES_8;
+#endif
 
   return HAL_FDCAN_Init(hfdcan) == HAL_OK;
 }
@@ -360,7 +378,11 @@ void CAN_Sniffer_Init(void)
                  channels[0].enabled ? "ON" : "OFF");
   Console_Printf("CAN2 (J4)   : FDCAN3 non-isolated, %s\r\n",
                  channels[1].enabled ? "ON" : "OFF");
+#if BA2_CAN_TX
+  Console_Printf("Mode        : set by the USB host, listen-only or normal\r\n");
+#else
   Console_Printf("Mode        : BUS MONITORING (no ACK, no TX)\r\n");
+#endif
   Console_Printf("Format      : CAN FD + BRS (classic frames also received)\r\n");
   Console_Printf("Nominal/data: %lu / %lu bit/s, FDCAN clock %lu Hz\r\n",
                  (unsigned long)BA2_CAN_NOMINAL_BITRATE,
@@ -369,7 +391,11 @@ void CAN_Sniffer_Init(void)
   Console_Printf("STD/EXT/RTR : ACCEPT ALL\r\n");
   Console_Printf("RX FIFO0    : 64 x 64-byte elements per channel\r\n");
   Console_Printf("RX read path: DIRECT MESSAGE RAM -> ZERO-COPY SRAM\r\n");
+#if BA2_CAN_TX
+  Console_Printf("CAN TX      : ON, for channels not opened listen-only\r\n");
+#else
   Console_Printf("CAN TX      : DISABLED ON BOTH CHANNELS\r\n");
+#endif
   Console_Printf("--------------------\r\n");
 
   /* Do not let startup diagnostics fill the hardware FIFOs before polling. */
@@ -486,6 +512,20 @@ static void CAN_Sniffer_CheckBusErrors(CAN_SnifferChannel *ctx)
 }
 #endif /* BA2_HYPERRAM_BUFFERS */
 
+#if BA2_CAN_TX
+/* Time stamp of the oldest frame in the receive FIFO, which is not empty. */
+static uint16_t CAN_Sniffer_PeekTimestamp(const CAN_SnifferChannel *ctx)
+{
+  uint32_t get_index = (ctx->hfdcan->Instance->RXF0S & FDCAN_RXF0S_F0GI) >>
+      FDCAN_RXF0S_F0GI_Pos;
+  volatile const uint32_t *element = (volatile const uint32_t *)(uintptr_t)
+      (ctx->hfdcan->msgRam.RxFIFO0SA +
+       (get_index * ctx->hfdcan->Init.RxFifo0ElmtSize * 4U));
+
+  return (uint16_t)(element[1] & RX_ELEMENT_TS_MASK);
+}
+#endif
+
 static void CAN_Sniffer_ProcessChannel(CAN_SnifferChannel *ctx)
 {
   CAN_SnifferFrame discarded_frame;
@@ -497,11 +537,21 @@ static void CAN_Sniffer_ProcessChannel(CAN_SnifferChannel *ctx)
   uint32_t cycle_end;
   uint32_t frames_to_drain;
   bool buffer_full;
+#if BA2_CAN_TX
+  uint8_t channel = CAN_Sniffer_ChannelNumber(ctx);
+  uint32_t sent;
+#endif
 
   if (!ctx->enabled || !ctx->started)
   {
     return;
   }
+
+#if BA2_CAN_TX
+  /* Before the look at the receive FIFO: if that is empty, everything
+   * received before these frames were sent has already been taken. */
+  sent = CAN_Tx_SentWaiting(channel);
+#endif
 
   fifo_status = ctx->hfdcan->Instance->RXF0S;
   fill = fifo_status & FDCAN_RXF0S_F0FL;
@@ -518,6 +568,15 @@ static void CAN_Sniffer_ProcessChannel(CAN_SnifferChannel *ctx)
 
   if (fill == 0U)
   {
+#if BA2_CAN_TX
+    if (sent != 0U)
+    {
+#if BA2_HYPERRAM_BUFFERS
+      CAN_Sniffer_PushTimeMarker();
+#endif
+      CAN_Tx_PushSent(channel, sent, NULL);
+    }
+#endif
 #if BA2_HYPERRAM_BUFFERS
     CAN_Sniffer_CheckBusErrors(ctx);
 #endif
@@ -536,6 +595,14 @@ static void CAN_Sniffer_ProcessChannel(CAN_SnifferChannel *ctx)
   while ((frames_to_drain != 0U) &&
          ((ctx->hfdcan->Instance->RXF0S & FDCAN_RXF0S_F0FL) != 0U))
   {
+#if BA2_CAN_TX
+    if (CAN_Tx_SentWaiting(channel) != 0U)
+    {
+      uint16_t start = CAN_Sniffer_PeekTimestamp(ctx);
+
+      CAN_Tx_PushSent(channel, CAN_TX_HW_ELEMENTS, &start);
+    }
+#endif
     frame = CAN_CaptureBuffer_BeginPush();
     buffer_full = (frame == NULL);
     if (buffer_full)
@@ -582,6 +649,10 @@ void CAN_Sniffer_Process(void)
   CAN_Sniffer_ProcessChannel(&channels[next_channel]);
   CAN_Sniffer_ProcessChannel(&channels[next_channel ^ 1U]);
   next_channel ^= 1U;
+#if BA2_CAN_TX
+  CAN_Tx_Service(CAN_SNIFFER_CHANNEL_1);
+  CAN_Tx_Service(CAN_SNIFFER_CHANNEL_2);
+#endif
 }
 
 uint32_t CAN_Sniffer_GetRxCount(void)
@@ -738,20 +809,26 @@ uint32_t CAN_Sniffer_GetMeasuredFrames(void)
 /* ---------------------------------------------------------------------------
  * Runtime control for the gs_usb (SocketCAN) host interface, ported from
  * BA1 USB_test. Channels are numbered as above (CAN_SNIFFER_CHANNEL_1/_2).
- * Every call stops the channel first; CAN_Sniffer_StartChannelListenOnly()
- * restarts it. The controller always stays in bus-monitoring mode (no ACK,
- * no TX), which is what Linux "listen-only on" asks for.
+ * Every call stops the channel first; CAN_Sniffer_StartChannelHost()
+ * restarts it. Linux "listen-only on" gives bus-monitoring mode (no ACK, no
+ * TX); normal mode exists only with BA2_ENABLE_CAN_TX.
  * ------------------------------------------------------------------------- */
 
 static bool CAN_Sniffer_StopHardware(CAN_SnifferChannel *ctx)
 {
   if (ctx->started)
   {
+#if BA2_CAN_TX
+    CAN_Tx_Stopping(CAN_Sniffer_ChannelNumber(ctx));
+#endif
     if (HAL_FDCAN_Stop(ctx->hfdcan) != HAL_OK)
     {
       return false;
     }
     ctx->started = false;
+#if BA2_CAN_TX
+    CAN_Tx_Stopped(CAN_Sniffer_ChannelNumber(ctx));
+#endif
   }
   return true;
 }
@@ -836,10 +913,17 @@ bool CAN_Sniffer_SetDataBitTimingChannel(uint8_t channel,
   return HAL_FDCAN_Init(ctx->hfdcan) == HAL_OK;
 }
 
-bool CAN_Sniffer_StartChannelListenOnly(uint8_t channel, bool can_fd)
+bool CAN_Sniffer_StartChannelHost(uint8_t channel, bool can_fd,
+                                  bool listen_only)
 {
   CAN_SnifferChannel *ctx = CAN_Sniffer_GetEnabledChannel(channel);
 
+#if !BA2_CAN_TX
+  if (!listen_only)
+  {
+    return false;
+  }
+#endif
   if ((ctx == NULL) || !CAN_Sniffer_StopHardware(ctx))
   {
     return false;
@@ -849,10 +933,26 @@ bool CAN_Sniffer_StartChannelListenOnly(uint8_t channel, bool can_fd)
   ctx->max_fifo_fill = 0U;
   ctx->hfdcan->Init.FrameFormat =
       can_fd ? FDCAN_FRAME_FD_BRS : FDCAN_FRAME_CLASSIC;
-  ctx->hfdcan->Init.Mode = FDCAN_MODE_BUS_MONITORING;
+  ctx->hfdcan->Init.Mode =
+      listen_only ? FDCAN_MODE_BUS_MONITORING : FDCAN_MODE_NORMAL;
+  ctx->hfdcan->Init.AutoRetransmission = listen_only ? DISABLE : ENABLE;
 
-  return (HAL_FDCAN_Init(ctx->hfdcan) == HAL_OK) &&
-         CAN_Sniffer_StartChannel(ctx);
+  if (HAL_FDCAN_Init(ctx->hfdcan) != HAL_OK)
+  {
+    return false;
+  }
+#if BA2_CAN_TX
+  if (!listen_only)
+  {
+    if (!CAN_Tx_Prepare(ctx->hfdcan) || !CAN_Sniffer_StartChannel(ctx))
+    {
+      return false;
+    }
+    CAN_Tx_Started(channel, ctx->hfdcan);
+    return true;
+  }
+#endif
+  return CAN_Sniffer_StartChannel(ctx);
 }
 
 void CAN_Sniffer_StopChannel(uint8_t channel)

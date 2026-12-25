@@ -87,6 +87,7 @@ Build with parameters, tick `RUN_HIL`, pick a profile:
 | `combined` | `usb` + `can_iso`, with the CDC echo (`HIL_USB_SECONDS`, default 15) running during the CAN capture | all of the above with `BA2_USB_CLASS=BA2_USB_CLASS_CDC` |
 | `socketcan` | USB HS gs_usb: Linux brings the BA2 interfaces up listen-only (`HIL_CAN_BITRATE`/`HIL_CAN_DBITRATE`, default 1M/5M) and `hil/socketcan_check.py` counts the generator frames on J4 and J5 for `HIL_USB_SECONDS`: at least 1000 each, no counter gaps, no kernel RX drops; console shows both channels started and no drops/FIFO lost | `BA2_USB_CLASS=BA2_USB_CLASS_GS_USB` (default), `BA2_ENABLE_CAN_ISO=1`, J1 cabled, generator running, one-time setup below |
 | `can_suite` | Many CAN scenarios after one flash: `hil/can_suite.py` runs the list `HIL_CAN_SUITE` and checks every frame on J4 and J5 (or only `HIL_CAN_CHANNELS`), see [CAN suites](#can-suites) | as `socketcan`, plus generator firmware with the scenario commands |
+| `can_tx` | BA2 sends: J4 to J5, J5 to J4 and both at once, at classic 1M, FD 1M/2M, classic 500k and FD 1M/5M. `hil/can_tx_check.py` checks every frame on the other channel, its confirmation in Linux and the order; under a minute after flashing. The generator only acknowledges | `BA2_ENABLE_CAN_TX=1`, which Jenkins adds when `FIRMWARE_DEFINES` does not set it. `HIL_CANGEN_CMDS` and `HIL_SECONDS` are not used |
 
 `FIRMWARE_DEFINES` changes firmware switches for one build without a commit:
 one `NAME=VALUE` per line, for example `BA2_USB_CLASS=BA2_USB_CLASS_CDC`. The
@@ -121,6 +122,7 @@ last `can ...` command asked for (`hil/check_cangen.py`, result in
 - `hil-summary.txt`: each rule with PASS/FAIL and the line it matched
 - `jlink-flash.log`, `cangen.log`, `hil-run.txt` (image hash, ports, time)
 - `can-suite.txt` (`can_suite` profile): result of each scenario
+- `can-tx.txt` (`can_tx` profile): result of each direction and bit rate
 - `usb-cdc.txt` (`usb` and `combined` profiles): host-side echo result
 
 The stage only runs when `RUN_HIL` is ticked, so normal builds are unchanged.
@@ -170,7 +172,7 @@ Not covered, because the hardware or firmware can't do it:
 
 | CAN case | Why |
 | --- | --- |
-| BA2 sending, acknowledging, arbitration against other nodes | BA2 is receive-only, and the generator is the only sender |
+| BA2 sending and acknowledging | not in the suites, see the `can_tx` profile. Sending while the generator sends too is not covered yet |
 | Error frames shown in Linux | BA2 counts bus errors but doesn't pass error frames on |
 | Short circuits, broken wires, wrong termination | needs a fixture on the bus |
 | Exact time stamps | BA2 sends none yet; Linux stamps frames on arrival |

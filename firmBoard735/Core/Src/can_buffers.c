@@ -782,6 +782,11 @@ void CAN_Buffers_UsbRelease(void)
   }
 }
 
+bool CAN_Buffers_UsbEmpty(void)
+{
+  return !usb.spilling && (CAN_CaptureBuffer_GetLag(CAN_READER_USB) == 0U);
+}
+
 /* ---- SD card reader ---------------------------------------------------- */
 
 void CAN_Buffers_SdStart(void)

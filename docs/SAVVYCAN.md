@@ -13,7 +13,9 @@ With another CAN adapter plugged in, the numbers can differ. `ip -br link` lists
 the interfaces.
 
 BA2 only receives. The windows under **Send Frames** (playback, custom sender,
-fuzzing, UDS and OBD-II) can't reach the bus through it.
+fuzzing, UDS and OBD-II) can't reach the bus through it. Firmware built with
+`BA2_ENABLE_CAN_TX=1` can send, see [CAN_SENDING.md](CAN_SENDING.md); not tried
+with SavvyCAN yet.
 
 *The steps follow SavvyCAN V243_2. Its windows and its candump import were
 checked in a build of that version without a board; live capture from BA2 in

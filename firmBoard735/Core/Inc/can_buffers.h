@@ -121,6 +121,8 @@ void CAN_Buffers_UsbStop(void);
 void CAN_Buffers_UsbFlush(void);
 const CAN_SnifferFrame *CAN_Buffers_UsbPeek(void);
 void CAN_Buffers_UsbRelease(void);
+/* True when no record waits for the PC, neither in SRAM nor in HyperRAM. */
+bool CAN_Buffers_UsbEmpty(void);
 
 /* Called by can_sniffer.c for each record it puts into the SRAM queue. */
 void CAN_Buffers_OnFrame(const CAN_SnifferFrame *frame, uint32_t sequence);

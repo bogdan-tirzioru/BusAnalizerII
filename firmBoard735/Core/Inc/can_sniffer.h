@@ -51,7 +51,9 @@ bool CAN_Sniffer_SetDataBitTimingChannel(uint8_t channel,
                                          uint32_t phase_seg2,
                                          uint32_t sjw,
                                          uint32_t brp);
-bool CAN_Sniffer_StartChannelListenOnly(uint8_t channel, bool can_fd);
+/* listen_only = false: acknowledge and send, needs BA2_ENABLE_CAN_TX. */
+bool CAN_Sniffer_StartChannelHost(uint8_t channel, bool can_fd,
+                                  bool listen_only);
 void CAN_Sniffer_StopChannel(uint8_t channel);
 void CAN_Sniffer_StopAll(void);
 /* Starts all channels with the BA2_CAN_*_BITRATE bit rates (no PC). */
