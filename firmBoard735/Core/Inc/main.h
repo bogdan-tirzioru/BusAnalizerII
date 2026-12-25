@@ -148,9 +148,10 @@ void Error_Handler(void);
 /*
  * USB device class, used only when BA2_ENABLE_USB is 1.
  * GS_USB: gs_usb / candleLight compatible, Linux mainline driver, SocketCAN
- *         (can0 = J4, can1 = J5), receive-only, listen-only unless
- *         BA2_ENABLE_CAN_TX is 1. The host sets the bit rates ("ip link set canX type can ... listen-only on") and
- *         starts each channel; BA2_CAN_*_BITRATE above are then unused.
+ *         (can0 = J4, can1 = J5). The host sets the bit rates ("ip link
+ *         set canX type can ... listen-only on") and starts each channel;
+ *         BA2_CAN_*_BITRATE above are then unused. Sending: see
+ *         BA2_ENABLE_CAN_TX below.
  *         The HyperRAM then holds the buffers of can_buffers.h.
  * CDC:    the CubeMX-generated CDC echo (2026-12-21 bring-up); CAN starts at
  *         boot with the bit rates above and is captured to HyperRAM.
@@ -170,10 +171,10 @@ void Error_Handler(void);
  *    and can send. With "listen-only on" it stays as silent as before.
  * 0: BA2 can never send. A channel opened without listen-only does not start,
  *    but Linux gets no error and shows it as up.
- * Passed on Rev B #1 on 2026-12-25 (hil profile can_tx, which turns it on).
+ * Passed on Rev B #1 on 2026-12-25 (hil profile can_tx); on by default since then.
  */
 #ifndef BA2_ENABLE_CAN_TX
-#define BA2_ENABLE_CAN_TX        0
+#define BA2_ENABLE_CAN_TX        1
 #endif
 #define BA2_CAN_TX \
     (BA2_CAN_HOST_CONTROLLED && BA2_ENABLE_CAN_TX)

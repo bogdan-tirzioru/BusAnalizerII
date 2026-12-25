@@ -5,11 +5,12 @@ J5 to J4 and both at once at classic 1M, FD 1M/2M, classic 500k and FD 1M/5M,
 16,000 frames each way per build, none lost. Not tested yet: sending while
 another node loads the bus, and long runs.
 
-It is switched off in the normal firmware (`BA2_ENABLE_CAN_TX` 0 in `main.h`).
+It is on in the normal firmware. For a BA2 that can never send, build with
+`BA2_ENABLE_CAN_TX=0` (`main.h`).
 
 ## Use on Linux
 
-Build with `BA2_ENABLE_CAN_TX=1`, then open the channel with `listen-only off`:
+Open the channel with `listen-only off`:
 
 ```bash
 sudo ip link set can0 down
@@ -26,7 +27,7 @@ listen-only off`, and `cansend can0 123##1112233` (`##1` = with rate switch).
   the other only listens.
 - With `listen-only on` a channel stays silent, as before: it sends nothing and
   acknowledges nothing.
-- Firmware without `BA2_ENABLE_CAN_TX=1` ignores a channel opened with
+- Firmware built with `BA2_ENABLE_CAN_TX=0` ignores a channel opened with
   `listen-only off`: Linux shows it as up, but it neither sends nor receives.
 - A channel opened with `listen-only off` acknowledges the frames of all other
   nodes. **All bit rates must be right**, or it disturbs the bus.
