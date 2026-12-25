@@ -58,6 +58,8 @@ enum
 };
 
 #define GS_CAN_MODE_LISTEN_ONLY      (1UL << 0)
+/* Loop back, triple sampling, one-shot. */
+#define GS_CAN_MODE_UNSUPPORTED      ((1UL << 1) | (1UL << 2) | (1UL << 3))
 #define GS_CAN_MODE_FD               (1UL << 8)
 
 #define GS_CAN_FEATURE_LISTEN_ONLY   (1UL << 0)
@@ -73,6 +75,7 @@ enum
 
 #define GS_CAN_EFF_FLAG              0x80000000UL
 #define GS_CAN_RTR_FLAG              0x40000000UL
+#define GS_CAN_ERR_FLAG              0x20000000UL
 #define GS_CAN_EFF_MASK              0x1FFFFFFFUL
 #define GS_CAN_SFF_MASK              0x000007FFUL
 
@@ -167,6 +170,9 @@ uint8_t USBD_GS_USB_SendRecords(USBD_HandleTypeDef *pdev,
                                 uint8_t *buffer,
                                 uint32_t length);
 uint8_t USBD_GS_USB_TxSlotsAvailable(USBD_HandleTypeDef *pdev);
+/* Main loop: take the frame of the PC that found no room before. Until then
+ * the endpoint takes no more, so the PC has to wait. */
+void USBD_GS_USB_RetryOut(USBD_HandleTypeDef *pdev);
 
 #ifdef __cplusplus
 }

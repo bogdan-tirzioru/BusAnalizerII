@@ -51,7 +51,7 @@ HIL_CAN_BITRATE="${HIL_CAN_BITRATE:-1000000}"
 HIL_CAN_DBITRATE="${HIL_CAN_DBITRATE:-5000000}"
 HIL_CAN_SUITE="${HIL_CAN_SUITE:-smoke}"
 HIL_CAN_CHANNELS="${HIL_CAN_CHANNELS:-both}"
-if [[ "$HIL_PROFILE" == can_suite || "$HIL_PROFILE" == trigger ]]; then
+if [[ "$HIL_PROFILE" =~ ^(can_suite|trigger|can_tx)$ ]]; then
   HIL_CANGEN_CMDS=""      # the test configures the generator itself
   HIL_SECONDS=2700        # upper limit; the capture ends with the test
 fi
@@ -78,7 +78,7 @@ fail=0
 [[ -f "$rules" ]] || { echo "ERROR: no rule file $rules"; fail=1; }
 [[ -f "$image" ]] || { echo "ERROR: no image $image"; fail=1; }
 need_cangen="$HIL_CANGEN_CMDS"
-[[ "$HIL_PROFILE" == trigger ]] && need_cangen=1
+[[ "$HIL_PROFILE" =~ ^(trigger|can_tx)$ ]] && need_cangen=1
 if [[ "$HIL_PROFILE" == can_suite ]]; then
   need_cangen=1
   # A typing error in the suite should fail before the board is flashed.
@@ -206,6 +206,12 @@ elif [[ "$HIL_PROFILE" == trigger ]]; then
     --out "$out/trigger.txt" --generator-log "$out/cangen.log" || usb_rc=$?
   sleep 1.5
   kill "$cap_pid" 2>/dev/null || true
+elif [[ "$HIL_PROFILE" == can_tx ]]; then
+  echo "Running the send test on J4 and J5..."
+  python3 -I "$here/can_tx_check.py" --port "$HIL_CANGEN_PORT" \
+    --out "$out/can-tx.txt" --generator-log "$out/cangen.log" || usb_rc=$?
+  sleep 1.5
+  kill "$cap_pid" 2>/dev/null || true
 else
   echo "Capturing console for up to ${HIL_SECONDS}s..."
 fi
@@ -268,6 +274,14 @@ elif [[ "$HIL_PROFILE" == trigger ]]; then
     cat "$out/trigger.txt" >> "$out/hil-summary.txt"
   else
     echo "TRIGGER RESULT: FAIL (no result file)" >> "$out/hil-summary.txt"
+    (( rc == 0 )) && rc=1
+  fi
+elif [[ "$HIL_PROFILE" == can_tx ]]; then
+  (( rc == 0 )) && rc=$usb_rc
+  if [[ -s "$out/can-tx.txt" ]]; then
+    cat "$out/can-tx.txt" >> "$out/hil-summary.txt"
+  else
+    echo "CAN TX RESULT: FAIL (no result file)" >> "$out/hil-summary.txt"
     (( rc == 0 )) && rc=1
   fi
 fi

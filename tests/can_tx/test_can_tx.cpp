@@ -1,0 +1,665 @@
+/*
+ * PC test of sending: the real can_tx.c, can_sniffer.c, gs_usb_app.c and
+ * usbd_gs_usb.c with a simulated CAN bus, FDCAN, USB and Linux gs_usb driver.
+ *
+ * Time and interrupts also run while the firmware reads a register, so frames
+ * arrive and leave between any two steps of the main loop. The PC must get
+ * exactly the frames of the bus, in the order of the bus, own ones as echo.
+ */
+#include "can_buffers.h"
+#include "can_sniffer.h"
+#include "can_tx.h"
+#include "gs_usb_app.h"
+#include "gs_usb_stats.h"
+#include "hyperram_dma.h"
+#include "sd_logger.h"
+#include "usbd_gs_usb.h"
+
+#include <deque>
+#include <stdarg.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <sys/mman.h>
+#include <vector>
+
+#define CHECK(c) do { if (!(c)) { printf("FAIL %s:%d: %s (t=%llu us)\n", __func__, \
+                      __LINE__, #c, (unsigned long long)now_us); exit(1); } } while (0)
+
+/* ---- time, console, unused parts ---- */
+static uint64_t now_us = 1000;
+uint32_t sim_primask;
+Plain sim_core;
+Timer sim_tim3;
+FDCAN_HandleTypeDef hfdcan1, hfdcan3;
+USBD_HandleTypeDef hUsbDeviceHS;
+static bool in_irq, verbose;
+TimerCount::operator uint32_t() const { return (uint16_t)now_us; }
+static void Advance(uint32_t us);
+void Sim_Tick(void) { if (!in_irq && (rand() % 4 == 0)) { Advance(1); } }
+uint32_t HAL_GetTick(void) { Sim_Tick(); return (uint32_t)(now_us / 1000U); }
+void Error_Handler(void) { printf("FAIL Error_Handler\n"); exit(1); }
+void Console_Printf(const char *f, ...)
+{ if (verbose) { va_list a; va_start(a, f); printf("    "); vprintf(f, a); va_end(a); } }
+bool Console_Flush(void) { return true; }
+void GS_USB_Stats_Init(void) {}
+void GS_USB_Stats_RecordTransferStarted(void) {}
+void GS_USB_Stats_RecordTransferCompleted(uint32_t) {}
+void GS_USB_Stats_RecordEndpointIdle(void) {}
+void GS_USB_Stats_SnapshotAndReset(GS_USB_PerfStats *s) { memset(s, 0, sizeof(*s)); }
+uint32_t GS_USB_Stats_CyclesToMicroseconds(uint32_t c) { return c; }
+#if TEST_HYPERRAM
+static std::vector<uint8_t> hyperram(BA2_HYPERRAM_SIZE_BYTES);
+static uint64_t dma_done_at;
+bool HyperRAM_DMA_Write(uint32_t a, const void *d, uint32_t s)
+{ memcpy(&hyperram[a], d, s); dma_done_at = now_us + s / 24U; return true; }
+bool HyperRAM_DMA_Read(uint32_t a, void *d, uint32_t s)
+{ memcpy(d, &hyperram[a], s); dma_done_at = now_us + s / 24U; return true; }
+bool HyperRAM_DMA_Busy(void) { Sim_Tick(); return now_us < dma_done_at; }
+bool HyperRAM_DMA_LastOk(void) { return true; }
+uint32_t HyperRAM_DMA_GetErrors(void) { return 0U; }
+SD_LoggerState SD_Logger_GetState(void) { return SD_LOGGER_IDLE; }
+const char *SD_Logger_StateName(void) { return "idle"; }
+uint32_t SD_Logger_GetWrittenKiB(void) { return 0U; }
+uint32_t SD_Logger_GetAndResetMaxWriteMs(void) { return 0U; }
+#endif
+
+/* ---- CAN frames, controllers and the bus ---- */
+struct Msg
+{
+  uint32_t id = 0; uint8_t dlc = 0, flags = 0; uint8_t data[64] = {};
+  bool operator==(const Msg &o) const
+  { return id == o.id && dlc == o.dlc && flags == o.flags && !memcmp(data, o.data, 64); }
+};
+enum { EXT = 1, RTR = 2, FD = 4, BRS = 8, ESI = 16 };
+static uint32_t Length(uint8_t dlc, uint8_t flags)
+{
+  static const uint8_t n[] = { 0,1,2,3,4,5,6,7,8,12,16,20,24,32,48,64 };
+  if (flags & RTR) { return 0; }
+  return (flags & FD) ? n[dlc] : (dlc > 8 ? 8 : dlc);
+}
+
+struct Buf { Msg msg; bool pending = false, cancel = false; };
+struct SimCan
+{
+  FDCAN_GlobalTypeDef regs;
+  FDCAN_HandleTypeDef *h = nullptr;
+  bool ready = false, busy = false, init = true, normal = false, fd = false, tdc = false;
+  uint32_t init_reads = 0;
+  uint32_t *rx_ram = nullptr; uint32_t rx_get = 0, rx_fill = 0;
+  Buf buf[6]; uint32_t tx_get = 0, tx_fill = 0;      /* transmit FIFO */
+  std::deque<uint16_t> events;
+  bool Active() const { return busy && !init; }
+};
+static SimCan can[2];                /* gs channel 0 = J4, 1 = J5 */
+struct Expected { Msg msg; bool own; };
+static std::vector<Expected> bus_seen[2];   /* what each channel must report */
+static std::vector<Msg> bus_log;
+static std::deque<Msg> ecu_tx;       /* third node on the bus */
+static std::vector<Msg> ecu_got;
+static bool ecu_on = true;
+static uint32_t fail_frames;         /* bus errors to come, 32 = bus-off */
+static uint32_t tec, attempts;
+static int sender = -1;              /* 0, 1 = BA2, 2 = ECU */
+static uint64_t frame_start, frame_end;
+
+enum { R_RXF0S, R_RXF0A, R_TXEFS, R_TXBCR, R_TXBRP, R_CCCR, R_IR, R_PSR, R_ECR };
+Reg::operator uint32_t() const
+{
+  Sim_Tick();
+  switch (kind)
+  {
+    case R_RXF0S: return can->rx_fill | (can->rx_get << 8);
+    case R_TXEFS: return (uint32_t)can->events.size();
+    case R_TXBRP: { uint32_t v = 0;
+      for (int i = 0; i < 6; i++) { v |= can->buf[i].pending ? 1U << i : 0U; } return v; }
+    case R_CCCR:
+      if (can->init_reads) { can->init_reads--; return 1U; }   /* clock domains */
+      return can->init ? 1U : 0U;
+    default: return 0U;
+  }
+}
+void Reg::operator=(uint32_t v)
+{
+  if (kind == R_RXF0A)
+  { CHECK(v == can->rx_get && can->rx_fill); can->rx_get = (v + 1) % 64; can->rx_fill--; }
+  if (kind == R_TXBCR)
+  {
+    for (uint32_t i = 0; i < 6; i++)   /* on the bus: this attempt is the last */
+    {
+      bool on_bus = sender >= 0 && sender < 2 && &::can[sender] == can && i == can->tx_get;
+      if ((v & (1U << i)) && can->buf[i].pending)
+      { can->buf[i].cancel = on_bus; can->buf[i].pending = on_bus; }
+    }
+  }
+}
+static SimCan *Can(FDCAN_HandleTypeDef *h) { return h == &hfdcan3 ? &can[0] : &can[1]; }
+HAL_StatusTypeDef HAL_FDCAN_Init(FDCAN_HandleTypeDef *h)
+{
+  SimCan *c = Can(h);
+  CHECK(!c->busy);
+  if (h->Init.TxFifoQueueElmtsNbr)
+  {
+    CHECK(h->Init.TxFifoQueueElmtsNbr == 6 && h->Init.TxEventsNbr == 6);
+    CHECK(h->Init.TxElmtSize == FDCAN_DATA_BYTES_64);
+  }
+  c->ready = true; c->normal = h->Init.Mode == FDCAN_MODE_NORMAL; c->tdc = false;
+  c->fd = h->Init.FrameFormat == FDCAN_FRAME_FD_BRS;
+  if (c->normal) { CHECK(h->Init.AutoRetransmission == ENABLE); }
+  c->rx_get = c->rx_fill = 0; c->events.clear();
+  h->msgRam.RxFIFO0SA = (uint32_t)(uintptr_t)c->rx_ram;
+  return HAL_OK;
+}
+HAL_StatusTypeDef HAL_FDCAN_DeInit(FDCAN_HandleTypeDef *h) { Can(h)->ready = false; return HAL_OK; }
+HAL_StatusTypeDef HAL_FDCAN_Start(FDCAN_HandleTypeDef *h)
+{
+  SimCan *c = Can(h);
+  CHECK(c->ready && !c->busy);
+  if (c->normal && c->fd && h->Init.DataPrescaler <= 2U) { CHECK(c->tdc); }
+  c->busy = true; c->init = false; c->init_reads = 5; c->rx_get = c->rx_fill = 0;
+  c->events.clear(); c->tx_get = c->tx_fill = 0;
+  for (Buf &b : c->buf) { b.pending = b.cancel = false; }
+  return HAL_OK;
+}
+HAL_StatusTypeDef HAL_FDCAN_Stop(FDCAN_HandleTypeDef *h)
+{
+  SimCan *c = Can(h);
+  CHECK(c->busy);
+  CHECK(!(sender >= 0 && sender < 2 && &can[sender] == c));   /* would cut a frame */
+  c->busy = false; c->init = true;
+  return HAL_OK;
+}
+HAL_StatusTypeDef HAL_FDCAN_ConfigTxDelayCompensation(FDCAN_HandleTypeDef *h, uint32_t o, uint32_t)
+{ CHECK(!Can(h)->busy && o == h->Init.DataPrescaler * h->Init.DataTimeSeg1 && o < 128U); return HAL_OK; }
+HAL_StatusTypeDef HAL_FDCAN_EnableTxDelayCompensation(FDCAN_HandleTypeDef *h)
+{ CHECK(!Can(h)->busy); Can(h)->tdc = true; return HAL_OK; }
+HAL_StatusTypeDef HAL_FDCAN_DisableTxDelayCompensation(FDCAN_HandleTypeDef *h)
+{ Can(h)->tdc = false; return HAL_OK; }
+HAL_StatusTypeDef HAL_FDCAN_AddMessageToTxFifoQ(FDCAN_HandleTypeDef *h,
+                                                const FDCAN_TxHeaderTypeDef *t, const uint8_t *d)
+{
+  SimCan *c = Can(h);
+  Msg m;
+  CHECK(c->busy && c->normal);
+  if (c->tx_fill == 6) { return HAL_ERROR; }
+  CHECK(t->TxEventFifoControl == FDCAN_STORE_TX_EVENTS);
+  CHECK(c->fd || t->FDFormat == FDCAN_CLASSIC_CAN);
+  m.id = t->Identifier; m.dlc = (uint8_t)t->DataLength;
+  m.flags = (t->IdType ? EXT : 0) | (t->TxFrameType ? RTR : 0) | (t->FDFormat ? FD : 0) |
+            (t->BitRateSwitch ? BRS : 0) | (t->ErrorStateIndicator ? ESI : 0);
+  memcpy(m.data, d, Length(m.dlc, m.flags));
+  c->buf[(c->tx_get + c->tx_fill) % 6].msg = m;
+  c->buf[(c->tx_get + c->tx_fill) % 6].pending = true;
+  c->buf[(c->tx_get + c->tx_fill) % 6].cancel = false;
+  c->tx_fill++;
+  return HAL_OK;
+}
+HAL_StatusTypeDef HAL_FDCAN_GetTxEvent(FDCAN_HandleTypeDef *h, FDCAN_TxEventFifoTypeDef *e)
+{
+  SimCan *c = Can(h);
+  if (c->events.empty()) { return HAL_ERROR; }
+  e->TxTimestamp = c->events.front(); c->events.pop_front();
+  return HAL_OK;
+}
+static void Receive(SimCan *c, const Msg &m)
+{
+  uint32_t *e;
+  CHECK(c->rx_fill < 64);
+  e = c->rx_ram + ((c->rx_get + c->rx_fill) % 64) * 18;
+  memset(e, 0xEE, 72);      /* old content behind the data */
+  e[0] = ((m.flags & EXT) ? m.id | FDCAN_EXTENDED_ID : m.id << 18) |
+         ((m.flags & RTR) ? FDCAN_REMOTE_FRAME : 0U) | ((m.flags & ESI) ? FDCAN_ESI_PASSIVE : 0U);
+  e[1] = (uint16_t)frame_start | ((uint32_t)m.dlc << 16) | ((m.flags & BRS) ? FDCAN_BRS_ON : 0U) |
+         ((m.flags & FD) ? FDCAN_FD_CAN : 0U);
+  memcpy(&e[2], m.data, Length(m.dlc, m.flags));
+  c->rx_fill++;
+}
+static void BusStep(void)
+{
+  if (sender >= 0 && now_us >= frame_end)
+  {
+    int s = sender;
+    Msg m = s == 2 ? ecu_tx.front() : can[s].buf[can[s].tx_get].msg;
+    bool ack = false;
+    sender = -1;
+    attempts++;
+    for (int i = 0; i < 2; i++) { ack |= i != s && can[i].Active() && can[i].normal; }
+    ack |= s != 2 && ecu_on;
+    if (fail_frames != 0U || !ack)
+    {
+      if (fail_frames != 0U)
+      {
+        fail_frames--;
+        if (s != 2 && ++tec == 32U) { can[s].init = true; tec = 0; }   /* bus-off */
+      }
+      if (s != 2 && can[s].buf[can[s].tx_get].cancel)
+      { can[s].buf[can[s].tx_get].pending = false; }
+      frame_end = now_us + 3;
+      return;
+    }
+    tec = 0;
+    bus_log.push_back(m);
+    for (int i = 0; i < 2; i++)
+    {
+      if (i == s || !can[i].Active()) { continue; }
+      Receive(&can[i], m); bus_seen[i].push_back({ m, false });
+    }
+    if (s == 2) { ecu_tx.pop_front(); }
+    else
+    {
+      SimCan *c = &can[s];
+      CHECK(c->events.size() < 6);
+      c->events.push_back((uint16_t)frame_start);
+      c->buf[c->tx_get].pending = false; c->tx_get = (c->tx_get + 1) % 6; c->tx_fill--;
+      bus_seen[s].push_back({ m, true });
+      ecu_got.push_back(m);
+    }
+    frame_end = now_us + 3;
+  }
+  if (sender < 0 && now_us >= frame_end)
+  {
+    uint32_t best = 0xFFFFFFFFU;
+    const Msg *m = nullptr;
+    for (int i = 0; i < 3; i++)
+    {
+      const Msg *t = nullptr;
+      if (i == 2) { t = (ecu_on && !ecu_tx.empty()) ? &ecu_tx.front() : nullptr; }
+      else if (can[i].Active() && can[i].normal && can[i].tx_fill && can[i].buf[can[i].tx_get].pending)
+      { t = &can[i].buf[can[i].tx_get].msg; }
+      if (t == nullptr) { continue; }
+      uint32_t prio = (t->flags & EXT) ? t->id : t->id << 18;
+      if (prio < best) { best = prio; sender = i; m = t; }
+    }
+    if (m != nullptr)
+    { frame_start = now_us; frame_end = now_us + 45 + Length(m->dlc, m->flags) * 3 / 2; }
+  }
+}
+
+/* ---- USB and the PC (behaves like the Linux driver) ---- */
+struct Host
+{
+  bool up = false, listen = false;
+  std::deque<Msg> queue;            /* socket buffer                        */
+  bool used[64] = {}; Msg slot[64]; /* frames without echo, 10 in Linux     */
+  std::deque<uint32_t> open;        /* their echo IDs in order of sending   */
+  std::vector<Expected> got;
+  uint32_t echoes = 0;
+};
+static Host host[2];
+static uint32_t max_open = 10;
+struct Out { uint8_t data[76]; uint32_t size; uint8_t channel; };
+static std::deque<Out> out_queue;
+static uint8_t *out_buffer; static uint32_t out_size, out_got; static uint64_t out_at;
+static uint8_t *in_buffer; static uint32_t in_size; static uint64_t in_at;
+static uint8_t *ep0_buffer;
+static bool pc_reads = true;
+USBD_StatusTypeDef USBD_LL_Transmit(USBD_HandleTypeDef *, uint8_t ep, uint8_t *b, uint32_t n)
+{
+  CHECK(ep == GS_USB_IN_EP && in_buffer == nullptr);
+  in_buffer = b; in_size = n; in_at = now_us + 8; return USBD_OK;
+}
+USBD_StatusTypeDef USBD_LL_PrepareReceive(USBD_HandleTypeDef *, uint8_t, uint8_t *b, uint32_t n)
+{
+  CHECK(out_buffer == nullptr && n >= 512U);   /* a packet can have 512 bytes */
+  out_buffer = b; out_size = n; out_at = now_us + 3; return USBD_OK;
+}
+uint32_t USBD_LL_GetRxDataSize(USBD_HandleTypeDef *, uint8_t) { return out_got; }
+USBD_StatusTypeDef USBD_CtlPrepareRx(USBD_HandleTypeDef *, uint8_t *b, uint32_t)
+{ ep0_buffer = b; return USBD_OK; }
+
+static void HostReceive(const GS_USB_HostFrame *f, uint32_t n)
+{
+  Msg m;
+  CHECK(f->channel < 2);
+  Host &h = host[f->channel];
+  CHECK(n == ((f->flags & GS_CAN_FLAG_FD) ? 76U : 20U));
+  m.flags = ((f->can_id & GS_CAN_EFF_FLAG) ? EXT : 0) | ((f->can_id & GS_CAN_RTR_FLAG) ? RTR : 0) |
+            ((f->flags & GS_CAN_FLAG_FD) ? FD : 0) | ((f->flags & GS_CAN_FLAG_BRS) ? BRS : 0) |
+            ((f->flags & GS_CAN_FLAG_ESI) ? ESI : 0);
+  m.id = f->can_id & GS_CAN_EFF_MASK; m.dlc = f->can_dlc;
+  memcpy(m.data, f->data, Length(m.dlc, m.flags));
+  if (!h.up) { return; }
+  if (f->echo_id != GS_HOST_FRAME_ECHO_ID_RX)
+  {
+    CHECK(f->echo_id < max_open && h.used[f->echo_id]);
+    CHECK(h.open.front() == f->echo_id);
+    CHECK(h.slot[f->echo_id] == m);
+    h.used[f->echo_id] = false; h.open.pop_front(); h.echoes++;
+  }
+  h.got.push_back({ m, f->echo_id != GS_HOST_FRAME_ECHO_ID_RX });
+}
+static void SendOut(int ch, const Msg &m, uint32_t echo, uint32_t size)
+{
+  GS_USB_HostFrame f; Out o;
+  memset(&f, 0, sizeof(f));
+  f.echo_id = echo; f.channel = (uint8_t)ch; f.can_dlc = m.dlc;
+  f.can_id = m.id | ((m.flags & EXT) ? GS_CAN_EFF_FLAG : 0) | ((m.flags & RTR) ? GS_CAN_RTR_FLAG : 0);
+  f.flags = ((m.flags & FD) ? GS_CAN_FLAG_FD : 0) | ((m.flags & BRS) ? GS_CAN_FLAG_BRS : 0) |
+            ((m.flags & ESI) ? GS_CAN_FLAG_ESI : 0);
+  memcpy(f.data, m.data, 64);
+  memcpy(o.data, &f, sizeof(f)); o.size = size; o.channel = (uint8_t)ch;
+  out_queue.push_back(o);
+}
+static void HostStep(void)
+{
+  for (int ch = 0; ch < 2; ch++)
+  {
+    Host &h = host[ch];
+    while (h.up && !h.listen && !h.queue.empty() && h.open.size() < max_open)
+    {
+      uint32_t e = 0;
+      while (h.used[e]) { e++; }
+      h.used[e] = true; h.slot[e] = h.queue.front(); h.open.push_back(e);
+      SendOut(ch, h.queue.front(), e, can[ch].h->Init.FrameFormat ? 76 : 20);
+      h.queue.pop_front();
+    }
+  }
+}
+static void Interrupts(void)
+{
+  if (sim_primask != 0U || in_irq) { return; }
+  in_irq = true;
+  if (in_buffer != nullptr && now_us >= in_at && pc_reads)
+  {
+    GS_USB_HostFrame f;
+    memcpy(&f, in_buffer, in_size);
+    in_buffer = nullptr;
+    HostReceive(&f, in_size);
+    USBD_GS_USB.DataIn(&hUsbDeviceHS, 1);
+  }
+  if (out_buffer != nullptr && now_us >= out_at && !out_queue.empty())
+  {
+    memcpy(out_buffer, out_queue.front().data, out_queue.front().size);
+    out_got = out_queue.front().size; out_buffer = nullptr;
+    out_queue.pop_front();
+    USBD_GS_USB.DataOut(&hUsbDeviceHS, 1);
+  }
+  in_irq = false;
+}
+static void Advance(uint32_t us)
+{ while (us-- != 0U) { now_us++; BusStep(); HostStep(); Interrupts(); } }
+
+static uint8_t Control(uint8_t request, int ch, const void *data, uint16_t n)
+{
+  USBD_SetupReqTypedef r = { 0x41, request, (uint16_t)ch, 0, n };
+  uint8_t rc;
+  in_irq = true; ep0_buffer = nullptr;
+  CHECK(USBD_GS_USB.Setup(&hUsbDeviceHS, &r) == USBD_OK && ep0_buffer != nullptr);
+  memcpy(ep0_buffer, data, n);
+  rc = USBD_GS_USB.EP0_RxReady(&hUsbDeviceHS);
+  in_irq = false;
+  return rc;
+}
+
+/* ---- main loop and helpers ---- */
+static void Loop(void)
+{
+  CAN_Sniffer_Process(); GS_USB_App_Task();
+#if TEST_HYPERRAM
+  CAN_Buffers_Service();
+#endif
+  Advance((rand() % 200 == 0) ? 300U : (uint32_t)(rand() % 12));
+}
+static void Run(uint32_t ms) { uint64_t end = now_us + ms * 1000ULL; while (now_us < end) { Loop(); } }
+
+static uint8_t Up(int ch, bool fd, bool listen = false)
+{
+  GS_USB_BitTiming n = { 0, 69, 10, 10, 1 }, d = { 0, 12, 3, 3, 1 };
+  GS_USB_Mode m = { GS_CAN_MODE_START, (uint32_t)((fd ? GS_CAN_MODE_FD : 0U) |
+                    (listen ? GS_CAN_MODE_LISTEN_ONLY : 0U)) };
+  uint8_t rc;
+  CHECK(Control(GS_USB_BREQ_BITTIMING, ch, &n, sizeof(n)) == USBD_OK);
+  if (fd) { CHECK(Control(GS_USB_BREQ_DATA_BITTIMING, ch, &d, sizeof(d)) == USBD_OK); }
+  rc = Control(GS_USB_BREQ_MODE, ch, &m, sizeof(m));
+  if (rc == USBD_OK) { host[ch] = Host(); host[ch].up = true; host[ch].listen = listen; }
+  return rc;
+}
+static void Down(int ch)
+{
+  GS_USB_Mode m = { GS_CAN_MODE_RESET, 0 };
+  std::deque<Out> keep;
+  host[ch] = Host();                       /* Linux cancels its transfers first */
+  for (Out &o : out_queue) { if (o.channel != ch) { keep.push_back(o); } }
+  out_queue = keep;
+  CHECK(Control(GS_USB_BREQ_MODE, ch, &m, sizeof(m)) == USBD_OK);
+}
+static uint32_t counter;
+static Msg Next(bool fd, uint32_t base)
+{
+  Msg m;
+  uint32_t kind = (uint32_t)rand() % 8U;
+  m.flags = (rand() % 2) ? EXT : 0;
+  if (fd && kind < 5U) { m.flags |= FD | (kind < 4U ? BRS : 0) | (kind == 0U ? ESI : 0); }
+  else if (kind == 7U) { m.flags |= RTR; }
+  m.dlc = (uint8_t)(rand() % ((m.flags & FD) ? 16 : 9));
+  m.id = (base + counter % 64U) << ((m.flags & EXT) ? 12 : 0);
+  for (uint32_t i = 0; i < Length(m.dlc, m.flags); i++) { m.data[i] = (uint8_t)(counter >> (i % 4 * 8)) + (uint8_t)i; }
+  counter++;
+  return m;
+}
+static void Forget(void)
+{ bus_seen[0].clear(); bus_seen[1].clear(); bus_log.clear(); ecu_got.clear(); }
+/* The PC has exactly the frames of the bus, in that order. */
+static void CheckStream(int ch, size_t own)
+{
+  size_t echoes = 0;
+  if (host[ch].got.size() != bus_seen[ch].size())
+  { printf("J%d: PC got %zu frames, bus had %zu, open %zu, queued %zu\n", 4 + ch, host[ch].got.size(),
+           bus_seen[ch].size(), host[ch].open.size(), host[ch].queue.size()); }
+  CHECK(host[ch].got.size() == bus_seen[ch].size());
+  for (size_t i = 0; i < bus_seen[ch].size(); i++)
+  {
+    CHECK(host[ch].got[i].own == bus_seen[ch][i].own);
+    CHECK(host[ch].got[i].msg == bus_seen[ch][i].msg);
+    echoes += bus_seen[ch][i].own;
+  }
+  CHECK(echoes == own && host[ch].open.empty() && host[ch].queue.empty());
+}
+static CAN_TxStats Stats(int ch)
+{
+  CAN_TxStats s = {};
+#if TEST_CAN_TX
+  CAN_Tx_GetStats(ch == 0 ? CAN_SNIFFER_CHANNEL_2 : CAN_SNIFFER_CHANNEL_1, &s);
+#else
+  (void)ch;
+#endif
+  return s;
+}
+
+/* ---- tests ---- */
+#if TEST_CAN_TX
+static void TestTraffic(bool fd, int frames)
+{
+  Up(0, fd); Up(1, fd); Run(2); Forget();
+  std::vector<Msg> sent;
+  for (int i = 0; i < frames; i++)
+  {
+    host[0].queue.push_back(Next(fd, 0x100)); sent.push_back(host[0].queue.back());
+    host[1].queue.push_back(Next(fd, 0x180));
+    ecu_tx.push_back(Next(fd, 0x140));
+  }
+  Run((uint32_t)frames / 2U + 50U);
+  CHECK(bus_log.size() == 3U * (size_t)frames);
+  CheckStream(0, (size_t)frames); CheckStream(1, (size_t)frames);
+  size_t n = 0;                    /* order of the PC kept on the bus */
+  for (const Expected &e : bus_seen[0]) { if (e.own) { CHECK(e.msg == sent[n++]); } }
+  Down(0); Down(1); Run(2);
+  printf("both channels and an ECU at once, %s: %d frames each, streams exact\n",
+         fd ? "CAN FD" : "classic", frames);
+}
+
+static void TestNoAcknowledge(void)
+{
+  uint32_t busoff = Stats(0).bus_off;
+  ecu_on = false; Up(0, true); Run(2); Forget(); attempts = 0;
+  for (int i = 0; i < 30; i++) { host[0].queue.push_back(Next(true, 0x100)); }
+  Run(200);
+  CHECK(attempts > 100U && host[0].echoes == 0U && host[0].open.size() == 10U);
+  Up(1, true); Run(50);            /* J5 acknowledges now */
+  CheckStream(0, 30); CheckStream(1, 0);
+  CHECK(Stats(0).bus_off == busoff);
+  Down(0); Down(1); Run(2); ecu_on = true;
+  printf("no echo without acknowledge, sent once another node is there\n");
+}
+
+static void TestBusOff(void)
+{
+  uint32_t before = Stats(0).bus_off;
+  Up(0, true); Up(1, true); Run(2); Forget();
+  for (int i = 0; i < 2000; i++) { host[0].queue.push_back(Next(true, 0x100)); }
+  for (int i = 0; i < 4; i++) { Run(5); fail_frames = 32U; Run(130); }
+  Run(250);
+  CheckStream(0, 2000);
+  CHECK(host[1].got.size() == 2000U);
+  CHECK(Stats(0).bus_off == before + 4U);
+  Down(0); Down(1); Run(2);
+  printf("bus-off 4 times: every frame sent once, in order\n");
+}
+
+static void TestRestart(void)
+{
+  for (int round = 0; round < 300; round++)
+  {
+    /* Frames are stuck when the channel is closed. */
+    ecu_on = false;
+    Up(0, true); Forget();
+    int old = rand() % 30;
+    for (int i = 0; i < old; i++) { host[0].queue.push_back(Next(true, 0x100)); }
+    if (rand() % 2) { Run(1); }
+    Down(0);
+    if (rand() % 2) { Run(1); }     /* or stop and start in one main loop */
+    /* On the wire before the main loop has carried out the start. */
+    Up(0, true);
+    for (int i = 0; i < 25; i++) { host[0].queue.push_back(Next(true, 0x200)); }
+    Advance((uint32_t)rand() % 40U);
+    Run(2);
+    CHECK(bus_log.empty());
+    ecu_on = true; Run(8);
+    CHECK(ecu_got.size() == 25U);
+    for (const Msg &m : ecu_got) { CHECK((m.id >> ((m.flags & EXT) ? 12 : 0)) >= 0x200U); }
+    CHECK(host[0].echoes == 25U && host[0].open.empty());
+    Down(0); Run(1);
+  }
+  printf("300 restarts with waiting frames: none sent late, none lost\n");
+}
+
+static void TestManyOpen(void)
+{
+  /* A driver without the limit of 10: the endpoint must hold it back. */
+  max_open = 60; Up(0, true); Up(1, true); Run(2); Forget();
+  for (int i = 0; i < 500; i++)
+  { host[0].queue.push_back(Next(true, 0x100)); host[1].queue.push_back(Next(true, 0x180)); }
+  Run(300);
+  CheckStream(0, 500); CheckStream(1, 500);
+  /* Closed while a frame waits in front of the full ring. */
+  ecu_on = false; Down(1); Run(2);
+  for (int i = 0; i < 60; i++) { host[0].queue.push_back(Next(true, 0x100)); }
+  Run(5); Down(0); Up(0, true); Forget();
+  for (int i = 0; i < 60; i++) { host[0].queue.push_back(Next(true, 0x200)); }
+  Run(2); ecu_on = true; Run(50);
+  CheckStream(0, 60);
+  Down(0); Run(2); max_open = 10;
+  printf("60 open frames per channel: PC is held back, nothing lost\n");
+}
+
+static void TestRejected(void)
+{
+  uint32_t before;
+  Msg fd_frame; fd_frame.flags = FD | BRS; fd_frame.dlc = 15; fd_frame.id = 1;
+  Msg good; good.id = 0x123; good.dlc = 4;
+  Up(0, false); Run(2); Forget(); before = Stats(0).rejected;
+  for (int i = 0; i < 40; i++) { SendOut(0, fd_frame, 5, 76); }     /* FD on a classic channel */
+  Msg bad = good; bad.dlc = 16; SendOut(0, bad, 5, 20);
+  bad = good; bad.flags = FD | RTR; SendOut(0, bad, 5, 76);
+  SendOut(0, good, 5, 14);                                          /* data cut off */
+  SendOut(0, good, 5, 3);                                           /* no header    */
+  SendOut(7, good, 5, 20);                                          /* no channel   */
+  SendOut(1, good, 5, 20);                                          /* not open     */
+  for (int i = 0; i < 40; i++) { host[0].queue.push_back(Next(false, 0x100)); }
+  Run(30);
+  CheckStream(0, 40);
+  CHECK(Stats(0).rejected == before + 43U);
+  GS_USB_Mode loop = { GS_CAN_MODE_START, 1U << 1 };
+  CHECK(Control(GS_USB_BREQ_MODE, 1, &loop, sizeof(loop)) != USBD_OK);
+  Down(0); Run(2);
+  printf("frames that can't be sent: no echo, counted, the others go through\n");
+}
+
+#endif
+
+static void TestListenOnly(void)
+{
+  uint32_t sent = Stats(0).sent;
+  Up(0, true, true); Up(1, true, true); ecu_on = true; Run(2); Forget(); attempts = 0;
+  Msg m; m.id = 0x55; m.dlc = 8;
+  for (int i = 0; i < 30; i++) { SendOut(0, m, 0, 76); ecu_tx.push_back(Next(true, 0x140)); }
+  Run(30);
+  CHECK(attempts > 30U && bus_log.empty());     /* nobody acknowledges the ECU */
+  CHECK(Stats(0).sent == sent && !can[0].normal && !can[1].normal);
+  ecu_tx.clear(); Run(1); sender = -1;
+  Down(0); Down(1); Run(2);
+  printf("listen-only: no acknowledge, nothing sent\n");
+}
+
+#if TEST_CAN_TX
+static void TestPcStall(void)
+{
+  Up(0, true); Up(1, true); Run(2); Forget();
+  for (int i = 0; i < 9000; i++) { ecu_tx.push_back(Next(true, 0x140)); }
+  for (int i = 0; i < 300; i++) { host[0].queue.push_back(Next(true, 0x100)); }
+  Run(10); pc_reads = false; Run(700); pc_reads = true; Run(700);
+#if TEST_HYPERRAM
+  CheckStream(0, 300); CheckStream(1, 0);
+  printf("PC stalls for 0.7 s: nothing lost, order kept\n");
+#else
+  /* Without HyperRAM the queue overflows. Echoes must still all come. */
+  CHECK(CAN_CaptureBuffer_GetDropped() > 0U);
+  CHECK(host[0].echoes == 300U && host[0].open.empty());
+  CHECK(host[0].got.size() < bus_seen[0].size());
+  printf("PC stalls for 0.7 s: %u records lost, but no echo\n", CAN_CaptureBuffer_GetDropped());
+#endif
+  Down(0); Down(1); Run(2);
+}
+
+#endif
+
+int main(int argc, char **)
+{
+  verbose = argc > 1;
+  for (int i = 0; i < 2; i++)
+  {
+    SimCan &c = can[i];
+    c.h = i == 0 ? &hfdcan3 : &hfdcan1; c.h->Instance = &c.regs;
+    Reg *r = &c.regs.RXF0S;
+    for (int k = R_RXF0S; k <= R_ECR; k++) { r[k].can = &c; r[k].kind = k; }
+    /* Message RAM addresses have 32 bits. */
+    c.rx_ram = (uint32_t *)mmap(nullptr, 65536, PROT_READ | PROT_WRITE,
+                                MAP_PRIVATE | MAP_ANONYMOUS | MAP_32BIT, -1, 0);
+    CHECK(c.rx_ram != MAP_FAILED);
+  }
+  CAN_Sniffer_Init(); GS_USB_App_Init();
+#if TEST_HYPERRAM
+  CAN_Buffers_Init();
+#endif
+  USBD_GS_USB.Init(&hUsbDeviceHS, 0); hUsbDeviceHS.dev_state = USBD_STATE_CONFIGURED;
+  Run(5);
+#if TEST_CAN_TX
+  TestTraffic(true, 4000); TestTraffic(false, 2000);
+  TestNoAcknowledge(); TestBusOff(); TestRestart(); TestManyOpen(); TestRejected();
+  TestListenOnly(); TestPcStall(); TestTraffic(true, 500);
+#else
+  CHECK(Up(0, true) != USBD_OK); Run(5); CHECK(!can[0].busy);
+  TestListenOnly();
+  Up(0, true, true); Up(1, true, true); Run(2); Forget();
+  /* The ECU gets its acknowledge from a node the simulation doesn't have. */
+  for (int i = 0; i < 3000; i++)
+  {
+    Msg m = Next(true, 0x140); frame_start = now_us;
+    for (int c = 0; c < 2; c++) { Receive(&can[c], m); bus_seen[c].push_back({ m, false }); }
+    Advance(80); Loop();
+  }
+  Run(5); CheckStream(0, 0); CheckStream(1, 0);
+  printf("receive-only build: refuses to send, receives as before\n");
+#endif
+  printf("can_tx: all tests passed\n");
+  return 0;
+}

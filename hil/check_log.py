@@ -14,6 +14,9 @@ syntax and are matched against each log line without its time stamp.
                             the LAST matching line must be >= value
   max_last <value> <regex>  same, must be <= value
   max_all  <value> <regex>  same, on EVERY matching line
+  start    <regex>          the board's first line after the reset: everything
+                            before it is from the previous run and is not
+                            checked. Fails when it is missing
   include  <file>           read rules from another file (relative path)
   stop     <regex>          not checked here: run_hil.sh ends the capture
                             early when a console line matches it
@@ -48,7 +51,7 @@ def load_rules(path, seen=None):
                 continue
             if kind == "include":
                 rules += load_rules(os.path.join(os.path.dirname(path), rest), seen)
-            elif kind in ("require", "forbid", "order"):
+            elif kind in ("require", "forbid", "order", "start"):
                 rules.append((kind, None, re.compile(rest), where))
             elif kind in ("min_last", "max_last", "max_all"):
                 value, _, regex = rest.partition(" ")
@@ -64,10 +67,15 @@ def load_rules(path, seen=None):
 def check(rules, lines):
     results = []
     order_pos = -1
+    for rx in [r[2] for r in rules if r[0] == "start"]:
+        found = [(i, rx.search(l)) for i, l in enumerate(lines) if rx.search(l)]
+        if found:       # emptied, not removed, so the line numbers stay right
+            i, m = found[0]
+            lines = [""] * i + [lines[i][m.start():]] + list(lines[i + 1:])
     for kind, value, rx, where in rules:
         hits = [(i, l) for i, l in enumerate(lines) if rx.search(l)]
         ok, detail = True, ""
-        if kind == "require":
+        if kind in ("require", "start"):
             ok = bool(hits)
             detail = f"line {hits[0][0] + 1}" if ok else "not found"
         elif kind == "forbid":
