@@ -145,6 +145,24 @@ def test_times_of_ba2(board):
         assert j4.bus._dev._clock is j5.bus._dev._clock
 
 
+@pytest.mark.parametrize("name", ["J4", "J5"])
+def test_in_use_by_another_program(board, monkeypatch, name):
+    refused = []
+
+    def claim(*a):
+        if len(refused) < limit:
+            refused.append(a)
+            raise usb.core.USBError("access denied")
+    monkeypatch.setattr(usb.util, "claim_interface", claim)
+    limit = 3
+    with ba2.open(name, interface="usb"):        # it is ending, so trying again helps
+        assert len(refused) == 3
+    limit = 10 ** 6
+    monkeypatch.setattr(ba2.usb, "BUSY_S", 0.1)
+    with pytest.raises(Ba2Error, match="in use by another program"):
+        ba2.open(name, interface="usb")
+
+
 def test_starts_clean(board):
     """A program was killed: its channel is still on, and a frame waits."""
     board.mode[1] = 0x10

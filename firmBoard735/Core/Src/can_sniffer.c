@@ -489,7 +489,9 @@ static void CAN_Sniffer_SetState(CAN_SnifferChannel *ctx, uint32_t psr,
   ctx->state = ((psr & FDCAN_PSR_BO) != 0U) ? CAN_BUS_OFF :
                ((psr & FDCAN_PSR_EP) != 0U) ? CAN_BUS_PASSIVE :
                ((psr & FDCAN_PSR_EW) != 0U) ? CAN_BUS_WARNING : CAN_BUS_ACTIVE;
-  ctx->tec = (uint8_t)((ecr & FDCAN_ECR_TEC) >> FDCAN_ECR_TEC_Pos);
+  /* While listening only, this is what an earlier session left. */
+  ctx->tec = (ctx->hfdcan->Init.Mode == FDCAN_MODE_BUS_MONITORING) ? 0U :
+      (uint8_t)((ecr & FDCAN_ECR_TEC) >> FDCAN_ECR_TEC_Pos);
   /* RP: the receive error counter is at 128 or more, REC has 7 bits. */
   ctx->rec = (uint8_t)(((ecr & FDCAN_ECR_REC) >> FDCAN_ECR_REC_Pos) |
                        (((ecr & FDCAN_ECR_RP) != 0U) ? 0x80U : 0U));

@@ -17,6 +17,7 @@ BREQ_MODE = 2
 BREQ_TIMESTAMP = 6
 FEATURE_HW_TIMESTAMP = 1 << 4
 FEATURE_BERR_REPORTING = 1 << 12
+BUSY_S = 1.5
 PRODUCT = "BusAnalyzerII gs_usb"
 HINT = ("Is it plugged in? Windows needs a firmware with the USB description for Windows "
         "(docs/WINDOWS.md), Linux the rights to the USB device (hil/udev/99-busanalizer-usb.rules)")
@@ -89,6 +90,24 @@ def has_exact_times(bus: can.BusABC) -> bool:
     return bool(bus._dev.bt_const.feature & FEATURE_HW_TIMESTAMP)
 
 
+def _acquire(device, name: str):
+    """The board, once nobody else has it: Windows needs a moment to end a killed program."""
+    serial, _, number = name.rpartition("@")
+    end = time.monotonic() + BUSY_S
+    while True:
+        try:
+            return device.GsUsbDevice.acquire_channel(serial, int(number))[0]
+        except LookupError as e:
+            # The package counts a board that is in use as one with a single channel.
+            busy = isinstance(e, device.InterfaceBusyError) or "out of range" in str(e)
+            if not busy:
+                raise can.CanInitializationError(str(e)) from e
+            if time.monotonic() >= end:
+                raise can.CanInitializationError(
+                    f"BA2 {serial} is in use by another program") from e
+        time.sleep(0.05)
+
+
 def _start_clean(board, timeout_error: type[Exception]) -> None:
     """Takes the channels off the bus that a killed program left on, and drops the last
     frames that nobody collected."""
@@ -104,11 +123,7 @@ def _start_clean(board, timeout_error: type[Exception]) -> None:
 
 def open_bus(name: str, timing: Timing, listen_only: bool) -> can.BusABC:
     device, usb_core = _package()
-    serial, _, number = name.rpartition("@")
-    try:
-        board, _ = device.GsUsbDevice.acquire_channel(serial, int(number))
-    except LookupError as e:
-        raise can.CanInitializationError(str(e)) from e
+    board = _acquire(device, name)
     try:
         if board._reader is None:        # no channel is open, and only we have BA2
             _start_clean(board, usb_core.USBTimeoutError)

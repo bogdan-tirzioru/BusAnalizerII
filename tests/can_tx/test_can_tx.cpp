@@ -824,7 +824,7 @@ static void TestOldCounters(void)
   CHECK(CAN_Sniffer_GetBusState(CAN_SNIFFER_CHANNEL_2, &t, &r) == CAN_BUS_ACTIVE);
   CHECK(host[0].errors.empty());
   can[0].tec = 130; can[0].ir |= FDCAN_IR_EP; Run(20);       /* but news is */
-  CHECK(CAN_Sniffer_GetBusState(CAN_SNIFFER_CHANNEL_2, &t, &r) == CAN_BUS_PASSIVE && t == 130U);
+  CHECK(CAN_Sniffer_GetBusState(CAN_SNIFFER_CHANNEL_2, &t, &r) == CAN_BUS_PASSIVE && t == 0U);
 #endif
   Down(0); Down(1); Run(2); can[0].tec = 0;
   printf("error counters of an earlier session: not told\n");
