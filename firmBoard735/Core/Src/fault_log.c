@@ -92,7 +92,7 @@ const char *FaultLog_ResetName(uint32_t reason)
 {
   static const char *const names[RESET_REASONS] =
   {
-    "unknown", "power on", "supply voltage dropped", "reset pin", "watchdog",
+    "unknown", "power on", "supply voltage dropped", "reset pin", "program hung",
     "command over USB", "command on the console", "fatal error", "crash",
     "supervision", "debugger or software"
   };
@@ -356,8 +356,9 @@ void FaultLog_NoteReset(FaultLog_Reset reason, uint32_t detail)
 {
   uint32_t primask = Lock();
 
-  /* The first reason counts. */
-  if (kept.notes.next_reason == 0U)
+  /* The first reason counts, but a command ends the wait after an error. */
+  if ((kept.notes.next_reason == 0U) || (reason == RESET_COMMAND_USB) ||
+      (reason == RESET_COMMAND_CONSOLE))
   {
     kept.notes.next_reason = (uint32_t)reason;
     kept.notes.next_detail = detail;
@@ -405,7 +406,7 @@ static void End(FaultLog_Reset reason, uint32_t detail)
   Health_FeedWatchdog();
   FaultLog_NoteReset(reason, detail);
 #if BA2_PRODUCTION
-  if (kept.notes.failed_starts > FAST_STARTS)
+  if (kept.notes.failed_starts >= FAST_STARTS)
   {
     Console_Printf("BA2 did not start %lu times in a row, next try in 60 s\r\n",
                    (unsigned long)kept.notes.failed_starts);
@@ -467,6 +468,19 @@ void FaultLog_Crash(const uint32_t *stack, uint32_t link, uint32_t number)
                  (unsigned long)SCB->BFAR, (unsigned long)SCB->MMFAR,
                  (unsigned long)link, (unsigned long)(uintptr_t)stack);
   End(RESET_CRASH, pc);
+}
+
+void FaultLog_Hang(void)
+{
+  uint32_t where = (uint32_t)FaultLog_GetStage();
+
+  __disable_irq();
+  Console_SetPolled();
+  FaultLog_Add(PART_SYSTEM, FAULT_LOOP_HANGS,
+               BA2_PRODUCTION ? ACTION_RESTARTED : ACTION_STOPPED, where, 0U);
+  Console_Printf("\r\nERROR: the main program hangs in part %lu\r\n",
+                 (unsigned long)where);
+  End(RESET_WATCHDOG, where);
 }
 
 void FaultLog_PartFailed(FaultLog_Part part, FaultLog_Fault fault)

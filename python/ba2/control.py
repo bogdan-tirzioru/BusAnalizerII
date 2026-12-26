@@ -22,7 +22,7 @@ VERSION, STATUS, ERRORS, RESTART, TIME = 0x65, 0x66, 0x67, 0x68, 0x69
 RESTART_KEY = 0xBA20
 ERRORS_AT_ONCE = 8
 
-RESETS = ("unknown", "power on", "supply voltage dropped", "reset pin", "watchdog",
+RESETS = ("unknown", "power on", "supply voltage dropped", "reset pin", "program hung",
           "command over USB", "command on the console", "fatal error", "crash",
           "supervision", "debugger or software")
 PARTS = ("BA2", "J4", "J5", "USB", "HyperRAM", "3.3 V", "temperature")
@@ -219,7 +219,7 @@ class Status:
 
 def _detail(reason: int, detail: int) -> str:
     kind = _name(RESETS, reason)
-    if kind == "watchdog":
+    if kind == "program hung":
         return f"the program hung at: {_name(STAGES, detail)}"
     if kind in ("fatal error", "crash"):
         return f"at 0x{detail:08X}"

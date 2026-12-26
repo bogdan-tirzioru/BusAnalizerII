@@ -122,8 +122,17 @@ static void TestFatal(void)
     CHECK(FaultLog_ResetDetail() == 0x08001234U);
     CHECK(FaultLog_Get(1U, &e) && e.fault == FAULT_FATAL);
     CHECK(e.action == (TEST_PRODUCTION ? ACTION_RESTARTED : ACTION_STOPPED));
-    if (TEST_PRODUCTION) { CHECK(waited == ((start <= 4U) ? 20U : 60000U)); }
+    if (TEST_PRODUCTION) { CHECK(waited == ((start <= 3U) ? 20U : 60000U)); }
   }
+  FaultLog_SetStage(STAGE_BUFFERS);
+  if (setjmp(reset_point) == 0) { FaultLog_Hang(); }
+  CHECK(Newest(&e) == FAULT_LOOP_HANGS && e.arg0 == STAGE_BUFFERS);
+  FaultLog_NoteReset(RESET_COMMAND_CONSOLE, 0U);   /* typed while it waits */
+  Boot(RCC_RSR_SFTRSTF);
+  CHECK(FaultLog_ResetReason() == RESET_COMMAND_CONSOLE);
+  if (setjmp(reset_point) == 0) { FaultLog_Hang(); }
+  Boot(RCC_RSR_SFTRSTF);
+  CHECK(FaultLog_ResetReason() == RESET_WATCHDOG);
   if (setjmp(reset_point) == 0) { FaultLog_PartFailed(PART_USB, FAULT_USB_DEAD); }
   Boot(RCC_RSR_SFTRSTF);
   CHECK(FaultLog_ResetReason() == RESET_SUPERVISION);

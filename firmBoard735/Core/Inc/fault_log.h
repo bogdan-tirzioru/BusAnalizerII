@@ -170,6 +170,9 @@ void FaultLog_Restart(FaultLog_Reset reason, uint32_t detail)
 void FaultLog_Fatal(uint32_t caller) __attribute__((noreturn));
 void FaultLog_Crash(const uint32_t *stack, uint32_t link, uint32_t number)
     __attribute__((noreturn));
+/* The main loop does not run any more. From an interrupt, so its calls are still
+ * on the stack for the debugger. */
+void FaultLog_Hang(void) __attribute__((noreturn));
 /* The supervision found a part that does not work. The line is in the log. */
 void FaultLog_PartFailed(FaultLog_Part part, FaultLog_Fault fault)
     __attribute__((noreturn));

@@ -436,9 +436,7 @@ void Health_Tick(void)
   hanging_ms++;
   if (hanging_ms == HANG_MS)
   {
-    FaultLog_Add(PART_SYSTEM, FAULT_LOOP_HANGS,
-                 BA2_PRODUCTION ? ACTION_RESTARTED : ACTION_NONE,
-                 (uint32_t)FaultLog_GetStage(), 0U);
+    FaultLog_Hang();
   }
 }
 

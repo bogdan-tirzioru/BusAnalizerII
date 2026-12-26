@@ -28,7 +28,8 @@ State: 2026-12-26. Tested on a PC with simulated hardware. **Not yet run on the 
 | | Development (0, the default) | Production (1) |
 | --- | --- | --- |
 | Fatal error or crash | Stops. The debugger can look at it, and version, status, errors and restart still work over USB and on the console | Restarts at once |
-| Program hangs for 2 s | Stops | Restarts. If even that fails, the watchdog does it after 4 s |
+| Program hangs for 2 s | Stops | Restarts |
+| Interrupts hang too | Nothing answers. Use the debugger or unplug it | The watchdog restarts it after 4 s |
 | Start fails 3 times in a row | | Next tries once a minute |
 | A part fails | Stops | Restarts the part, and BA2 if that isn't enough |
 
@@ -60,7 +61,7 @@ A silent bus isn't an error. `status` tells how long it has been silent. The 5 V
 BA2 keeps the last 32 errors, the reset reasons and their counts in RAM that survives a restart, but
 not a loss of power: Rev B has no battery. The same error within 1 s of the last one only counts up.
 Every start that isn't a power-up is a line in the log. Reasons: power on, supply dip, reset pin,
-watchdog (with the part that hung), command over USB or console, fatal error and crash (with the
+program hung (with the part of the main loop), command over USB or console, fatal error and crash (with the
 address in the program), supervision (with the part).
 
 The PC sets BA2's time each time the package opens a channel. Before that the log says that the time
