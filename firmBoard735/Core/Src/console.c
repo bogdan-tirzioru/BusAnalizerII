@@ -1,5 +1,7 @@
 #include "console.h"
 
+#include "health.h"
+
 #include <stdarg.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -28,6 +30,10 @@ static volatile uint32_t console_read_sequence;
 static volatile uint32_t console_dropped_messages;
 static volatile uint32_t console_uart_errors;
 static volatile uint8_t console_tx_busy;
+static bool console_polled;
+static char input_line[CONSOLE_LINE_SIZE];
+static uint32_t input_length;
+static volatile bool input_ready;
 
 static uint32_t Console_EnterCritical(void)
 {
@@ -88,6 +94,21 @@ static void Console_StartNext(void)
     }
 }
 
+static void Console_WritePolled(const uint8_t *message, uint32_t length)
+{
+    USART_TypeDef *uart = console_uart->Instance;
+
+    /* 1 byte takes 87 us, the limit is far above that. */
+    for (uint32_t i = 0U; i < length; i++)
+    {
+        for (uint32_t n = 0U;
+             ((uart->ISR & USART_ISR_TXE_TXFNF) == 0U) && (n < 1000000U); n++) {}
+        uart->TDR = message[i];
+    }
+    for (uint32_t n = 0U; ((uart->ISR & USART_ISR_TC) == 0U) && (n < 1000000U);
+         n++) {}
+}
+
 static void Console_Queue(const uint8_t *message, uint32_t length)
 {
     uint32_t index;
@@ -105,6 +126,12 @@ static void Console_Queue(const uint8_t *message, uint32_t length)
     if (length > CONSOLE_MESSAGE_SIZE)
     {
         length = CONSOLE_MESSAGE_SIZE;
+    }
+
+    if (console_polled)
+    {
+        Console_WritePolled(message, length);
+        return;
     }
 
     /* Reserve, fill, and publish a slot as one bounded critical operation.
@@ -227,6 +254,12 @@ void HAL_UART_TxCpltCallback(UART_HandleTypeDef *huart)
 
 void HAL_UART_ErrorCallback(UART_HandleTypeDef *huart)
 {
+    /* Noise on the input is no reason to give up the running output. */
+    if ((huart->gState == HAL_UART_STATE_BUSY_TX) &&
+        ((huart->ErrorCode & HAL_UART_ERROR_DMA) == 0U))
+    {
+        return;
+    }
     Console_CompleteActive(huart, 1U);
 }
 
@@ -252,4 +285,114 @@ uint32_t Console_GetDroppedCount(void)
 uint32_t Console_GetUartErrorCount(void)
 {
     return console_uart_errors;
+}
+
+/* ---- input ---- */
+
+static void Console_InputByte(char c)
+{
+    if ((c == '\r') || (c == '\n'))
+    {
+        if ((input_length == 0U) || input_ready)
+        {
+            return;
+        }
+        input_line[input_length] = '\0';
+        input_length = 0U;
+        if (!console_polled && (strcmp(input_line, "reset") == 0))
+        {
+            Health_RequestRestart(RESET_COMMAND_CONSOLE);
+            return;
+        }
+        __DMB();
+        input_ready = true;
+        return;
+    }
+    if (input_ready)
+    {
+        return;
+    }
+    if (((c == '\b') || (c == 0x7F)) && (input_length != 0U))
+    {
+        input_length--;
+    }
+    else if ((c >= ' ') && (c < 0x7F))
+    {
+        /* A line that is too long becomes an unknown command. */
+        if (input_length < (CONSOLE_LINE_SIZE - 1U))
+        {
+            input_line[input_length++] = c;
+        }
+    }
+}
+
+void Console_StartInput(void)
+{
+    if (console_uart == NULL)
+    {
+        return;
+    }
+    /* PB15 is open when nothing is plugged in. */
+    MODIFY_REG(GPIOB->PUPDR, GPIO_PUPDR_PUPD15, GPIO_PUPDR_PUPD15_0);
+    console_uart->Instance->ICR =
+        USART_ICR_PECF | USART_ICR_FECF | USART_ICR_NECF | USART_ICR_ORECF;
+    __HAL_UART_SEND_REQ(console_uart, UART_RXDATA_FLUSH_REQUEST);
+    SET_BIT(console_uart->Instance->CR1, USART_CR1_RXNEIE_RXFNEIE);
+}
+
+void Console_InputInterrupt(void)
+{
+    USART_TypeDef *uart;
+
+    if (console_uart == NULL)
+    {
+        return;
+    }
+    uart = console_uart->Instance;
+    /* Errors are cleared here: the HAL would stop the output because of them. */
+    uart->ICR = USART_ICR_PECF | USART_ICR_FECF | USART_ICR_NECF | USART_ICR_ORECF;
+    while ((uart->ISR & USART_ISR_RXNE_RXFNE) != 0U)
+    {
+        Console_InputByte((char)uart->RDR);
+    }
+}
+
+void Console_PollInput(void)
+{
+    if ((console_uart != NULL) && (console_uart->Instance != NULL))
+    {
+        Console_InputInterrupt();
+    }
+}
+
+bool Console_TakeLine(char line[CONSOLE_LINE_SIZE])
+{
+    if (!input_ready)
+    {
+        return false;
+    }
+    __DMB();
+    (void)memcpy(line, input_line, CONSOLE_LINE_SIZE);
+    __DMB();
+    input_ready = false;
+    return true;
+}
+
+void Console_SetPolled(void)
+{
+    if (console_polled)
+    {
+        return;
+    }
+    if ((console_uart == NULL) || (console_uart->Instance == NULL))
+    {
+        /* The error came before the UART was set up: nothing can be said. */
+        console_uart = NULL;
+        console_polled = true;
+        return;
+    }
+    (void)HAL_UART_AbortTransmit(console_uart);
+    SET_BIT(console_uart->Instance->CR1, USART_CR1_TE | USART_CR1_RE);
+    MODIFY_REG(GPIOB->PUPDR, GPIO_PUPDR_PUPD15, GPIO_PUPDR_PUPD15_0);
+    console_polled = true;
 }

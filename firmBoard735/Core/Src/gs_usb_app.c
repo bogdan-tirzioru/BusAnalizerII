@@ -11,12 +11,14 @@
 #include "can_tx.h"
 #include "console.h"
 #include "gs_usb_stats.h"
+#include "health.h"
 #include "usb_device.h"
 #include "usbd_gs_usb.h"
 
 #include <string.h>
 
 extern USBD_HandleTypeDef hUsbDeviceHS;
+extern PCD_HandleTypeDef hpcd_USB_OTG_HS;
 
 /* Where the frames for the PC come from. */
 #if BA2_HYPERRAM_BUFFERS
@@ -66,6 +68,26 @@ static uint8_t tx_fill_index;
 static uint32_t last_log_ms;
 static uint32_t last_logged_frames[GS_APP_CHANNELS];
 static uint8_t was_configured;
+static uint32_t usb_restarts;
+
+#if BA2_HYPERRAM_BUFFERS
+/* What the PC has been told about each channel. */
+typedef struct
+{
+  bool up;
+  bool bus_errors;           /* it wants every single one                 */
+  CAN_BusState state;
+  uint32_t lost;             /* counter of the last event record          */
+  uint32_t lost_to_tell;
+} GS_App_Told;
+
+static GS_App_Told told[GS_APP_CHANNELS];
+/* Error frame that waits for USB. */
+static GS_USB_HostFrame error_frame;
+static bool error_waits;
+static uint64_t error_told_at;
+static uint32_t error_time_us;
+#endif
 
 static const char *const channel_names[2] = { "J4", "J5" };
 
@@ -78,6 +100,17 @@ static uint8_t GS_App_SnifferChannel(uint8_t gs_channel)
 uint8_t GS_USB_App_ChannelCount(void)
 {
   return (uint8_t)GS_APP_CHANNELS;
+}
+
+void GS_USB_App_GetState(uint8_t channel, GS_USB_DeviceState *state)
+{
+  uint8_t tec;
+  uint8_t rec;
+
+  state->state = (uint32_t)CAN_Sniffer_GetBusState(
+      GS_App_SnifferChannel(channel), &tec, &rec);
+  state->txerr = tec;
+  state->rxerr = rec;
 }
 
 bool GS_USB_App_QueueControl(uint8_t request, uint8_t channel,
@@ -252,6 +285,9 @@ static void GS_App_ApplyControl(const GS_App_Control *ctrl)
     if (mode.mode == GS_CAN_MODE_RESET)
     {
       CAN_Sniffer_StopChannel(sniffer_channel);
+#if BA2_HYPERRAM_BUFFERS
+      told[ctrl->channel].up = false;
+#endif
 #if BA2_CAN_TX
       CAN_Tx_SetSession(sniffer_channel, ctrl->session);
 #endif
@@ -266,6 +302,17 @@ static void GS_App_ApplyControl(const GS_App_Control *ctrl)
     ok = CAN_Sniffer_StartChannelHost(
         sniffer_channel, (mode.flags & GS_CAN_MODE_FD) != 0U,
         (mode.flags & GS_CAN_MODE_LISTEN_ONLY) != 0U);
+#if BA2_HYPERRAM_BUFFERS
+    {
+      GS_App_Told *t = &told[ctrl->channel];
+
+      t->up = ok;
+      t->bus_errors = (mode.flags & GS_CAN_MODE_BERR_REPORTING) != 0U;
+      t->state = CAN_BUS_ACTIVE;
+      t->lost = CAN_Sniffer_GetLostFrames(sniffer_channel);
+      t->lost_to_tell = 0U;
+    }
+#endif
 #if BA2_CAN_TX
     CAN_Tx_SetSession(sniffer_channel, ctrl->session);
 #endif
@@ -431,9 +478,181 @@ static void GS_App_Log(uint32_t now)
   last_log_ms = now;
 }
 
-/* Next frame for the PC: received, or the echo of one that was sent. */
-static const CAN_SnifferFrame *GS_App_NextFrame(uint32_t *echo_id)
+#if BA2_HYPERRAM_BUFFERS
+/* gs_usb channel -> index in the event records */
+#define EVENT_INDEX(gs_channel) (1U - (gs_channel))
+
+static void GS_App_StartError(uint8_t gs_channel, uint32_t can_id,
+                              const CAN_EventRecord *event)
 {
+  (void)memset(&error_frame, 0, sizeof(error_frame));
+  error_waits = true;
+  error_frame.echo_id = GS_HOST_FRAME_ECHO_ID_RX;
+  error_frame.can_id = GS_CAN_ERR_FLAG | GS_CAN_ERR_CNT | can_id;
+  error_frame.can_dlc = GS_CAN_ERR_DLC;
+  error_frame.channel = gs_channel;
+  if (event != NULL)
+  {
+    error_frame.data[6] = event->tec;
+    error_frame.data[7] = event->rec;
+    error_time_us = (uint32_t)event->time_us;
+  }
+  else
+  {
+    error_time_us = CAN_Buffers_UsbMarker();
+  }
+}
+
+/* Frames are missing here. No error class but only the counters, so that Linux
+ * keeps the bus state; the flag makes it count an overrun. How many: data[2..5],
+ * at least 1, python/ba2/channel.py reads it. */
+static void GS_App_StartLossFrame(uint8_t gs_channel)
+{
+  GS_App_StartError(gs_channel, 0U, NULL);
+  (void)memcpy(&error_frame.data[2], &told[gs_channel].lost_to_tell,
+               sizeof(uint32_t));
+  error_frame.flags = GS_CAN_FLAG_OVERFLOW;
+  told[gs_channel].lost_to_tell = 0U;
+}
+
+static void GS_App_StartStateFrame(uint8_t gs_channel, CAN_BusState state,
+                                   const CAN_EventRecord *event)
+{
+  CAN_BusState before = told[gs_channel].state;
+  uint8_t bits = 0U;
+
+  told[gs_channel].state = state;
+  if (state == CAN_BUS_OFF)
+  {
+    GS_App_StartError(gs_channel, GS_CAN_ERR_BUSOFF, event);
+    return;
+  }
+  if (before == CAN_BUS_OFF)
+  {
+    /* Linux takes this as error-active. */
+    told[gs_channel].state = CAN_BUS_ACTIVE;
+    GS_App_StartError(gs_channel, GS_CAN_ERR_RESTARTED, event);
+    return;
+  }
+  GS_App_StartError(gs_channel, GS_CAN_ERR_CRTL, event);
+  if (state == CAN_BUS_PASSIVE)
+  {
+    bits |= (event->tec >= 128U) ? GS_CAN_ERR_TX_PASSIVE : 0U;
+    bits |= ((event->rec >= 128U) || (bits == 0U)) ? GS_CAN_ERR_RX_PASSIVE : 0U;
+  }
+  else if (state == CAN_BUS_WARNING)
+  {
+    bits |= (event->tec >= 96U) ? GS_CAN_ERR_TX_WARNING : 0U;
+    bits |= ((event->rec >= 96U) || (bits == 0U)) ? GS_CAN_ERR_RX_WARNING : 0U;
+  }
+  else
+  {
+    bits = GS_CAN_ERR_ACTIVE;
+  }
+  error_frame.data[1] = bits;
+}
+
+static void GS_App_StartBusErrorFrame(uint8_t gs_channel,
+                                      const CAN_EventRecord *event)
+{
+  uint32_t code = (event->psr & FDCAN_PSR_LEC) >> FDCAN_PSR_LEC_Pos;
+
+  /* 7 = nothing new in the arbitration phase: the error was in the data. */
+  if ((code == 0U) || (code == 7U))
+  {
+    code = (event->psr & FDCAN_PSR_DLEC) >> FDCAN_PSR_DLEC_Pos;
+  }
+  GS_App_StartError(gs_channel, GS_CAN_ERR_PROT | GS_CAN_ERR_BUSERROR, event);
+  switch (code)
+  {
+    case 1U: error_frame.data[2] = GS_CAN_ERR_STUFF; break;
+    case 2U: error_frame.data[2] = GS_CAN_ERR_FORM;  break;
+    case 3U:
+      error_frame.can_id |= GS_CAN_ERR_ACK;
+      error_frame.data[2] = GS_CAN_ERR_TX;
+      error_frame.data[3] = GS_CAN_ERR_ACK_SLOT;
+      break;
+    case 4U: error_frame.data[2] = GS_CAN_ERR_BIT1 | GS_CAN_ERR_TX; break;
+    case 5U: error_frame.data[2] = GS_CAN_ERR_BIT0 | GS_CAN_ERR_TX; break;
+    case 6U: error_frame.data[3] = GS_CAN_ERR_CRC_SEQUENCE; break;
+    default: break;
+  }
+}
+
+/* Makes the next error frame that is due at this place of the stream. An event
+ * can give several; it is released when there is none left. */
+static bool GS_App_ErrorFrameDue(const CAN_SnifferFrame *record)
+{
+  CAN_EventRecord event;
+  uint32_t lost[2];
+
+  if (error_waits)
+  {
+    return true;
+  }
+  if (CAN_Buffers_UsbTakeLoss(lost))
+  {
+    for (uint8_t ch = 0U; ch < GS_APP_CHANNELS; ch++)
+    {
+      told[ch].lost_to_tell += told[ch].up ? lost[EVENT_INDEX(ch)] : 0U;
+    }
+  }
+
+  if ((record != NULL) && ((record->flags & CAN_FRAME_FLAG_EVENT) != 0U))
+  {
+    (void)memcpy(&event, record, sizeof(event));
+    for (uint8_t ch = 0U; ch < GS_APP_CHANNELS; ch++)
+    {
+      GS_App_Told *t = &told[ch];
+      uint32_t i = EVENT_INDEX(ch);
+
+      /* Not from before the last start of the channel. */
+      if (!t->up ||
+          (event.starts[i] !=
+           CAN_Sniffer_GetStarts(GS_App_SnifferChannel(ch))))
+      {
+        continue;
+      }
+      t->lost_to_tell += event.lost[i] - t->lost;
+      t->lost = event.lost[i];
+      if (t->lost_to_tell != 0U)
+      {
+        break;   /* first the gap, below */
+      }
+      if ((event.type == CAN_EVENT_BUS_ERROR) && t->bus_errors &&
+          (((event.flags & CAN_FRAME_FLAG_CHANNEL_2) != 0U) == (ch == 0U)) &&
+          (error_told_at != event.time_us))
+      {
+        error_told_at = event.time_us;
+        GS_App_StartBusErrorFrame(ch, &event);
+        return true;
+      }
+      if (((CAN_BusState)event.state[i] != t->state) &&
+          (event.state[i] < (uint8_t)CAN_BUS_STOPPED))
+      {
+        GS_App_StartStateFrame(ch, (CAN_BusState)event.state[i], &event);
+        return true;
+      }
+    }
+  }
+
+  for (uint8_t ch = 0U; ch < GS_APP_CHANNELS; ch++)
+  {
+    if (told[ch].up && (told[ch].lost_to_tell != 0U))
+    {
+      GS_App_StartLossFrame(ch);
+      return true;
+    }
+  }
+  return false;
+}
+#endif
+
+/* Next frame for the PC: received, or the echo of one that was sent. Before
+ * it, *error is set when an error frame comes first (error_frame). */
+static const CAN_SnifferFrame *GS_App_NextFrame(uint32_t *echo_id, bool *error)
+{
+  *error = false;
 #if BA2_CAN_TX
   for (;;)
   {
@@ -446,6 +665,18 @@ static const CAN_SnifferFrame *GS_App_NextFrame(uint32_t *echo_id)
       return &echo->frame;
     }
     frame = GS_APP_PEEK();
+#if BA2_HYPERRAM_BUFFERS
+    if (GS_App_ErrorFrameDue(frame))
+    {
+      *error = true;
+      return NULL;
+    }
+    if ((frame != NULL) && ((frame->flags & CAN_FRAME_FLAG_EVENT) != 0U))
+    {
+      GS_APP_RELEASE();
+      continue;
+    }
+#endif
     if (frame == NULL)
     {
       if (GS_APP_EMPTY() && CAN_Tx_StreamEmpty())
@@ -464,7 +695,24 @@ static const CAN_SnifferFrame *GS_App_NextFrame(uint32_t *echo_id)
   }
 #else
   *echo_id = GS_HOST_FRAME_ECHO_ID_RX;
-  return GS_APP_PEEK();
+  for (;;)
+  {
+    const CAN_SnifferFrame *frame = GS_APP_PEEK();
+
+#if BA2_HYPERRAM_BUFFERS
+    if (GS_App_ErrorFrameDue(frame))
+    {
+      *error = true;
+      return NULL;
+    }
+    if ((frame != NULL) && ((frame->flags & CAN_FRAME_FLAG_EVENT) != 0U))
+    {
+      GS_APP_RELEASE();
+      continue;
+    }
+#endif
+    return frame;
+  }
 #endif
 }
 
@@ -496,6 +744,114 @@ static void GS_App_ReleaseFrame(const CAN_SnifferFrame *frame)
   GS_APP_RELEASE();
 }
 
+#if BA2_HYPERRAM_BUFFERS
+static bool GS_App_SendError(GS_USB_HostFrame *tx_frame)
+{
+  uint32_t length = GS_USB_CLASSIC_HOST_FRAME_SIZE;
+
+  (void)memcpy(tx_frame, &error_frame, length);
+#if GS_USB_FRAME_TIMES
+  if (send_times[error_frame.channel])
+  {
+    (void)memcpy((uint8_t *)tx_frame + length, &error_time_us,
+                 sizeof(error_time_us));
+    length += GS_USB_FRAME_TIME_SIZE;
+  }
+#endif
+  if (USBD_GS_USB_Transmit(&hUsbDeviceHS, (uint8_t *)tx_frame, length) !=
+      USBD_OK)
+  {
+    return false;
+  }
+  error_waits = false;
+  return true;
+}
+#endif
+
+/* The PC must have collected something within this time, while frames wait. */
+#define USB_NOT_READ_S   5U
+/* USB sends a start of frame every 125 us. */
+#define USB_DEAD_S       4U
+#define USB_AGAIN_MS     60000U
+
+static void GS_App_CheckReading(void)
+{
+  static uint32_t last_completed;
+  static uint32_t seconds;
+  uint32_t completed = USBD_GS_USB_Completed();
+
+  if ((was_configured == 0U) || GS_APP_EMPTY() || (completed != last_completed))
+  {
+    last_completed = completed;
+    seconds = 0U;
+    return;
+  }
+  seconds++;
+  if (seconds == USB_NOT_READ_S)
+  {
+    FaultLog_Add(PART_USB, FAULT_USB_NOT_READ, ACTION_NONE, 0U, 0U);
+  }
+}
+
+/* Connected but without a start of frame: the USB3300 or the USB part of the
+ * MCU hangs. An unplugged or sleeping PC gives "suspended" instead. */
+static void GS_App_CheckAlive(void)
+{
+  static uint32_t last_frame;
+  static uint32_t seconds;
+  static uint32_t restart_tick;
+  static bool connect;
+  const USB_OTG_DeviceTypeDef *device = (const USB_OTG_DeviceTypeDef *)
+      ((uint32_t)hpcd_USB_OTG_HS.Instance + USB_OTG_DEVICE_BASE);
+  uint32_t frame = device->DSTS & USB_OTG_DSTS_FNSOF;
+  uint32_t now = HAL_GetTick();
+
+  if (connect)
+  {
+    connect = false;
+    (void)HAL_PCD_DevConnect(&hpcd_USB_OTG_HS);
+  }
+  if (!GS_USB_App_IsConfigured() || (frame != last_frame))
+  {
+    last_frame = frame;
+    seconds = 0U;
+    return;
+  }
+  seconds++;
+  if (seconds < USB_DEAD_S)
+  {
+    return;
+  }
+  seconds = 0U;
+  if (!BA2_PRODUCTION ||
+      ((usb_restarts != 0U) && ((now - restart_tick) < USB_AGAIN_MS)))
+  {
+    FaultLog_Add(PART_USB, FAULT_USB_DEAD,
+                 BA2_PRODUCTION ? ACTION_RESTARTED : ACTION_STOPPED,
+                 usb_restarts, 0U);
+    FaultLog_PartFailed(PART_USB, FAULT_USB_DEAD);
+  }
+  usb_restarts++;
+  restart_tick = now;
+  FaultLog_Add(PART_USB, FAULT_USB_DEAD, ACTION_PART_RESTARTED, usb_restarts,
+               0U);
+  /* The PC sees BA2 unplugged, and plugged in again a second later. */
+  (void)HAL_PCD_DevDisconnect(&hpcd_USB_OTG_HS);
+  hUsbDeviceHS.dev_state = USBD_STATE_DEFAULT;
+  connect = true;
+}
+
+void GS_USB_App_Supervise(void)
+{
+  GS_App_CheckReading();
+  GS_App_CheckAlive();
+}
+
+uint32_t GS_USB_App_Restarts(void)
+{
+  return usb_restarts;
+}
+
 void GS_USB_App_Task(void)
 {
   const CAN_SnifferFrame *frame;
@@ -509,6 +865,8 @@ void GS_USB_App_Task(void)
   {
     /* Before its first request is applied: BA2 may be logging on its own. */
     CAN_Sniffer_StopAll();
+    (void)memset(told, 0, sizeof(told));
+    error_waits = false;
     CAN_Buffers_UsbStart();
   }
 #endif
@@ -522,6 +880,8 @@ void GS_USB_App_Task(void)
       was_configured = 0U;
       CAN_Sniffer_StopAll();
 #if BA2_HYPERRAM_BUFFERS
+      (void)memset(told, 0, sizeof(told));
+      error_waits = false;
       CAN_Buffers_UsbStop();
 #endif
       Console_Printf("gs_usb disconnected\r\n");
@@ -552,11 +912,28 @@ void GS_USB_App_Task(void)
   }
 #endif
 
-  while ((USBD_GS_USB_TxSlotsAvailable(&hUsbDeviceHS) != 0U) &&
-         ((frame = GS_App_NextFrame(&echo_id)) != NULL))
+  while (USBD_GS_USB_TxSlotsAvailable(&hUsbDeviceHS) != 0U)
   {
     GS_USB_HostFrame *tx_frame = &tx_frames[tx_fill_index].frame;
     uint32_t usb_length = GS_USB_CLASSIC_HOST_FRAME_SIZE;
+    bool error;
+
+    frame = GS_App_NextFrame(&echo_id, &error);
+#if BA2_HYPERRAM_BUFFERS
+    if (error)
+    {
+      if (!GS_App_SendError(tx_frame))
+      {
+        break;
+      }
+      tx_fill_index ^= 1U;
+      continue;
+    }
+#endif
+    if (frame == NULL)
+    {
+      break;
+    }
 
     tx_frame->echo_id = echo_id;
     tx_frame->can_id = GS_USB_EncodeCanId(frame);

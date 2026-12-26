@@ -91,5 +91,7 @@ uint32_t CAN_CaptureBuffer_GetFree(void);
 uint32_t CAN_CaptureBuffer_GetDropped(void);
 uint32_t CAN_CaptureBuffer_GetDroppedCount(void);
 uint32_t CAN_CaptureBuffer_GetAndResetHighWater(void);
+/* Most records that ever waited. */
+uint32_t CAN_CaptureBuffer_GetMost(void);
 
 #endif

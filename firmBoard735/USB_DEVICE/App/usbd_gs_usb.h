@@ -24,7 +24,6 @@ extern "C" {
  * bus, in us. Without HyperRAM the records don't carry the full time. */
 #define GS_USB_FRAME_TIMES                   BA2_HYPERRAM_BUFFERS
 #define GS_USB_FRAME_TIME_SIZE               4U
-#define GS_USB_CTRL_MAX_SIZE                 72U
 
 enum
 {
@@ -39,7 +38,8 @@ enum
   GS_USB_BREQ_GET_USER_ID = 8U,
   GS_USB_BREQ_SET_USER_ID = 9U,
   GS_USB_BREQ_DATA_BITTIMING = 10U,
-  GS_USB_BREQ_BT_CONST_EXT = 11U
+  GS_USB_BREQ_BT_CONST_EXT = 11U,
+  GS_USB_BREQ_GET_STATE = 14U
 };
 
 /*
@@ -54,8 +54,18 @@ enum
   GS_USB_BA2_FORCE = 0x62U,   /* OUT, no data                                 */
   GS_USB_BA2_READ = 0x63U,    /* OUT, no data; up to 56 records from record
                                * wValue | wIndex << 16 on come on 0x82       */
-  GS_USB_BA2_DISARM = 0x64U   /* OUT, no data                                 */
+  GS_USB_BA2_DISARM = 0x64U,  /* OUT, no data                                 */
+  /* Version, status and restart (health.h). They work in every gs_usb build and
+   * do not disturb the reading of a recording. */
+  GS_USB_BA2_VERSION = 0x65U, /* IN,  Health_Version                          */
+  GS_USB_BA2_HEALTH = 0x66U,  /* IN,  Health_Status                           */
+  GS_USB_BA2_ERRORS = 0x67U,  /* IN,  FaultLog_Entry[], newest first, from
+                               * wValue on                                    */
+  GS_USB_BA2_RESTART = 0x68U, /* OUT, no data, wValue = GS_USB_RESTART_KEY    */
+  GS_USB_BA2_TIME = 0x69U     /* OUT, Clock_Setting                           */
 };
+#define GS_USB_RESTART_KEY           0xBA20U
+#define GS_USB_ERRORS_AT_ONCE        8U
 
 enum
 {
@@ -68,11 +78,14 @@ enum
 #define GS_CAN_MODE_UNSUPPORTED      ((1UL << 1) | (1UL << 2) | (1UL << 3))
 #define GS_CAN_MODE_HW_TIMESTAMP     (1UL << 4)
 #define GS_CAN_MODE_FD               (1UL << 8)
+#define GS_CAN_MODE_BERR_REPORTING   (1UL << 12)
 
 #define GS_CAN_FEATURE_LISTEN_ONLY   (1UL << 0)
 #define GS_CAN_FEATURE_HW_TIMESTAMP  (1UL << 4)
 #define GS_CAN_FEATURE_FD            (1UL << 8)
 #define GS_CAN_FEATURE_BT_CONST_EXT  (1UL << 10)
+#define GS_CAN_FEATURE_BERR_REPORTING (1UL << 12)
+#define GS_CAN_FEATURE_GET_STATE     (1UL << 13)
 
 #define GS_CAN_FLAG_OVERFLOW         (1U << 0)
 #define GS_CAN_FLAG_FD               (1U << 1)
@@ -86,6 +99,31 @@ enum
 #define GS_CAN_ERR_FLAG              0x20000000UL
 #define GS_CAN_EFF_MASK              0x1FFFFFFFUL
 #define GS_CAN_SFF_MASK              0x000007FFUL
+
+/* Error frames, as in linux/can/error.h: what is in the ID ... */
+#define GS_CAN_ERR_CRTL              0x00000004UL  /* controller, data[1]      */
+#define GS_CAN_ERR_PROT              0x00000008UL  /* protocol, data[2], [3]   */
+#define GS_CAN_ERR_ACK               0x00000020UL
+#define GS_CAN_ERR_BUSOFF            0x00000040UL
+#define GS_CAN_ERR_BUSERROR          0x00000080UL
+#define GS_CAN_ERR_RESTARTED         0x00000100UL
+#define GS_CAN_ERR_CNT               0x00000200UL  /* TEC, REC in data[6], [7] */
+#define GS_CAN_ERR_DLC               8U
+/* ... data[1] ... */
+#define GS_CAN_ERR_RX_WARNING        0x04U
+#define GS_CAN_ERR_TX_WARNING        0x08U
+#define GS_CAN_ERR_RX_PASSIVE        0x10U
+#define GS_CAN_ERR_TX_PASSIVE        0x20U
+#define GS_CAN_ERR_ACTIVE            0x40U
+/* ... data[2] ... */
+#define GS_CAN_ERR_FORM              0x02U
+#define GS_CAN_ERR_STUFF             0x04U
+#define GS_CAN_ERR_BIT0              0x08U
+#define GS_CAN_ERR_BIT1              0x10U
+#define GS_CAN_ERR_TX                0x80U
+/* ... data[3] */
+#define GS_CAN_ERR_CRC_SEQUENCE      0x08U
+#define GS_CAN_ERR_ACK_SLOT          0x19U
 
 #if defined(__GNUC__)
 #define GS_USB_PACKED __attribute__((packed))
@@ -114,6 +152,13 @@ typedef struct GS_USB_PACKED
   uint32_t sjw;
   uint32_t brp;
 } GS_USB_BitTiming;
+
+typedef struct GS_USB_PACKED
+{
+  uint32_t state;             /* CAN_BusState */
+  uint32_t rxerr;
+  uint32_t txerr;
+} GS_USB_DeviceState;
 
 typedef struct GS_USB_PACKED
 {
@@ -185,6 +230,8 @@ uint8_t USBD_GS_USB_SendRecords(USBD_HandleTypeDef *pdev,
                                 uint8_t *buffer,
                                 uint32_t length);
 uint8_t USBD_GS_USB_TxSlotsAvailable(USBD_HandleTypeDef *pdev);
+/* Counts the frames that the PC has taken. */
+uint32_t USBD_GS_USB_Completed(void);
 /* Main loop: take the frame of the PC that found no room before. Until then
  * the endpoint takes no more, so the PC has to wait. */
 void USBD_GS_USB_RetryOut(USBD_HandleTypeDef *pdev);

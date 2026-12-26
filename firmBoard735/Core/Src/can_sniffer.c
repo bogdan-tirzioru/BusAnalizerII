@@ -90,7 +90,25 @@ typedef struct
 #if BA2_HYPERRAM_BUFFERS
   uint32_t protocol_errors;
   uint32_t last_error_us;
+  uint32_t lost;               /* since power-up, never reset             */
+  uint32_t lost_reported;      /* the same, in the last event record      */
+  uint32_t lost_logged;
+  CAN_BusState state_reported;
+  uint8_t starts;
+  uint32_t last_check_us;
+  bool check_state;            /* first look after a start                */
 #endif
+  CAN_BusState state;
+  uint8_t tec;
+  uint8_t rec;
+  /* Supervision */
+  uint32_t last_frame_tick;
+  bool any_frame;
+  bool line_high;              /* seen since line_tick                    */
+  bool was_stopped;            /* controller, at the last check           */
+  bool stuck;
+  uint32_t line_tick;
+  uint32_t restarts;
 } CAN_SnifferChannel;
 
 static CAN_SnifferChannel channels[CAN_SNIFFER_CHANNEL_COUNT];
@@ -317,6 +335,13 @@ static bool CAN_Sniffer_ConfigureChannel(CAN_SnifferChannel *ctx,
   return HAL_FDCAN_Init(hfdcan) == HAL_OK;
 }
 
+/* A line that is low for so long is not a frame: the longest has 13 ms at the
+ * slowest bit rate, with recessive bits in it. */
+#define STUCK_MS         100U
+
+#define CAN_IR_PROTOCOL (FDCAN_IR_PEA | FDCAN_IR_PED)
+#define CAN_IR_STATE    (FDCAN_IR_EP | FDCAN_IR_EW | FDCAN_IR_BO)
+
 static bool CAN_Sniffer_StartChannel(CAN_SnifferChannel *ctx)
 {
   if (!ctx->enabled)
@@ -324,10 +349,19 @@ static bool CAN_Sniffer_StartChannel(CAN_SnifferChannel *ctx)
     return true;
   }
 
-  ctx->hfdcan->Instance->IR = FDCAN_IR_RF0L;
+  ctx->hfdcan->Instance->IR = FDCAN_IR_RF0L | CAN_IR_PROTOCOL | CAN_IR_STATE;
+  ctx->state = CAN_BUS_ACTIVE;
+  ctx->tec = 0U;
+  ctx->rec = 0U;
+  ctx->stuck = false;
+  ctx->line_high = false;
+  ctx->line_tick = HAL_GetTick();
 #if BA2_HYPERRAM_BUFFERS
   /* The PC may start to read now, so its first record must be a marker. */
   have_time_marker = false;
+  ctx->state_reported = CAN_BUS_ACTIVE;
+  ctx->starts++;
+  ctx->check_state = true;
 #endif
 
   ctx->started =
@@ -422,6 +456,22 @@ void CAN_Sniffer_Init(void)
 #if BA2_HYPERRAM_BUFFERS
 /* A disturbed bus gives thousands of errors: record one per millisecond. */
 #define ERROR_EVENT_US   1000U
+/* Time between looks at the error counters while they are not zero. */
+#define STATE_CHECK_US   10000U
+/* Frames that are being lost: tell it this often. */
+#define LOSS_EVENT_US    2000U
+
+static void CAN_Sniffer_SetState(CAN_SnifferChannel *ctx, uint32_t psr,
+                                 uint32_t ecr)
+{
+  ctx->state = ((psr & FDCAN_PSR_BO) != 0U) ? CAN_BUS_OFF :
+               ((psr & FDCAN_PSR_EP) != 0U) ? CAN_BUS_PASSIVE :
+               ((psr & FDCAN_PSR_EW) != 0U) ? CAN_BUS_WARNING : CAN_BUS_ACTIVE;
+  ctx->tec = (uint8_t)((ecr & FDCAN_ECR_TEC) >> FDCAN_ECR_TEC_Pos);
+  /* RP: the receive error counter is at 128 or more, REC has 7 bits. */
+  ctx->rec = (uint8_t)(((ecr & FDCAN_ECR_REC) >> FDCAN_ECR_REC_Pos) |
+                       (((ecr & FDCAN_ECR_RP) != 0U) ? 0x80U : 0U));
+}
 
 void CAN_Sniffer_FillEvent(CAN_EventRecord *event, uint32_t type,
                            uint8_t channel_flag)
@@ -431,12 +481,25 @@ void CAN_Sniffer_FillEvent(CAN_EventRecord *event, uint32_t type,
   (void)memset(event, 0, sizeof(*event));
   event->type = type;
   event->timestamp = (uint16_t)now;
-  event->version = 1U;
+  event->version = 2U;
   event->flags = CAN_FRAME_FLAG_EVENT | channel_flag;
   event->time_us = now;
   event->dropped = CAN_CaptureBuffer_GetDropped();
   event->fifo_lost[0] = channels[0].fifo_lost_events;
   event->fifo_lost[1] = channels[1].fifo_lost_events;
+  for (uint32_t i = 0U; i < CAN_SNIFFER_CHANNEL_COUNT; i++)
+  {
+    const CAN_SnifferChannel *ctx = &channels[i];
+
+    event->lost[i] = ctx->lost;
+    event->state[i] = (uint8_t)(ctx->started ? ctx->state : CAN_BUS_STOPPED);
+    event->starts[i] = ctx->starts;
+    if (ctx->frame_channel_flag == channel_flag)
+    {
+      event->tec = ctx->tec;
+      event->rec = ctx->rec;
+    }
+  }
 }
 
 bool CAN_Sniffer_PushEvent(uint32_t type, uint8_t channel_flag,
@@ -457,6 +520,12 @@ bool CAN_Sniffer_PushEvent(uint32_t type, uint8_t channel_flag,
   CAN_CaptureBuffer_CommitPush();
   last_time_marker_us = event.time_us;
   have_time_marker = true;
+  /* Every event tells the losses and states of both channels. */
+  for (uint32_t i = 0U; i < CAN_SNIFFER_CHANNEL_COUNT; i++)
+  {
+    channels[i].lost_reported = event.lost[i];
+    channels[i].state_reported = channels[i].state;
+  }
   return true;
 }
 
@@ -472,33 +541,49 @@ static void CAN_Sniffer_PushTimeMarker(void)
   }
 }
 
-static void CAN_Sniffer_CheckBusErrors(CAN_SnifferChannel *ctx)
+/* Bus errors, changes of the bus state and lost frames go into the queue, at
+ * their place between the frames. */
+static void CAN_Sniffer_CheckBus(CAN_SnifferChannel *ctx)
 {
   FDCAN_GlobalTypeDef *can = ctx->hfdcan->Instance;
-  uint32_t now;
-  uint32_t sequence;
+  uint32_t flags = can->IR & (CAN_IR_PROTOCOL | CAN_IR_STATE);
+  uint32_t now = (uint32_t)CAN_Sniffer_GetTimeUs();
+  uint32_t psr = 0U;
+  uint32_t ecr = 0U;
+  bool error_event = false;
 
-  if ((can->IR & (FDCAN_IR_PEA | FDCAN_IR_PED)) == 0U)
+  if ((flags & CAN_IR_PROTOCOL) != 0U)
   {
-    return;
+    ctx->protocol_errors++;
+    error_event = (ctx->protocol_errors == 1U) ||
+                  ((now - ctx->last_error_us) >= ERROR_EVENT_US);
   }
-  can->IR = FDCAN_IR_PEA | FDCAN_IR_PED;
-  ctx->protocol_errors++;
-
-  now = (uint32_t)CAN_Sniffer_GetTimeUs();
-  if ((ctx->protocol_errors > 1U) &&
-      ((now - ctx->last_error_us) < ERROR_EVENT_US))
+  if (flags != 0U)
   {
-    return;
+    can->IR = flags;
   }
-  ctx->last_error_us = now;
-  sequence = CAN_CaptureBuffer_GetWriteSequence();
-  /* CEL is left out: reading ECR clears it, so add it to the total here. */
-  {
-    uint32_t psr = can->PSR;
-    uint32_t ecr = can->ECR;
 
+  /* Reading PSR clears the kind of the last error, so read it only when there
+   * is something to learn: now and then as long as the state is not normal. */
+  if (error_event || ctx->check_state || ((flags & CAN_IR_STATE) != 0U) ||
+      (((ctx->state != CAN_BUS_ACTIVE) || (ctx->tec != 0U) ||
+        (ctx->rec != 0U)) &&
+       ((now - ctx->last_check_us) >= STATE_CHECK_US)))
+  {
+    ctx->last_check_us = now;
+    ctx->check_state = false;
+    psr = can->PSR;
+    ecr = can->ECR;
     ctx->bus_error_count += (ecr & FDCAN_ECR_CEL) >> FDCAN_ECR_CEL_Pos;
+    CAN_Sniffer_SetState(ctx, psr, ecr);
+  }
+
+  if (error_event)
+  {
+    uint32_t sequence = CAN_CaptureBuffer_GetWriteSequence();
+
+    ctx->last_error_us = now;
+    /* CEL is left out: reading ECR clears it, the total has it. */
     if (CAN_Sniffer_PushEvent(CAN_EVENT_BUS_ERROR, ctx->frame_channel_flag,
                               psr, ecr & ~FDCAN_ECR_CEL,
                               ctx->protocol_errors))
@@ -506,8 +591,99 @@ static void CAN_Sniffer_CheckBusErrors(CAN_SnifferChannel *ctx)
       CAN_Buffers_OnBusError(ctx->frame_channel_flag, sequence);
     }
   }
+  /* Again and again until there is room for it in the queue. */
+  if ((ctx->state != ctx->state_reported) ||
+      ((ctx->lost != ctx->lost_reported) &&
+       ((now - (uint32_t)last_time_marker_us) >= LOSS_EVENT_US)))
+  {
+    (void)CAN_Sniffer_PushEvent(CAN_EVENT_STATE, ctx->frame_channel_flag,
+                                psr, ecr & ~FDCAN_ECR_CEL,
+                                ctx->protocol_errors);
+  }
 }
 #endif /* BA2_HYPERRAM_BUFFERS */
+
+static FaultLog_Part CAN_Sniffer_Part(const CAN_SnifferChannel *ctx)
+{
+  return (ctx->frame_channel_flag != 0U) ? PART_CAN_J4 : PART_CAN_J5;
+}
+
+/* Level of the receive line, the output of the transceiver. */
+static bool CAN_Sniffer_LineHigh(const CAN_SnifferChannel *ctx)
+{
+  return (ctx->frame_channel_flag != 0U) ?
+      ((GPIOF->IDR & GPIO_PIN_6) != 0U) : ((GPIOD->IDR & GPIO_PIN_0) != 0U);
+}
+
+static bool CAN_Sniffer_Restart(CAN_SnifferChannel *ctx)
+{
+  return (HAL_FDCAN_Stop(ctx->hfdcan) == HAL_OK) &&
+         CAN_Sniffer_StartChannel(ctx);
+}
+
+/* What the bus errors do not show. A silent bus is not an error. */
+static void CAN_Sniffer_Supervise(CAN_SnifferChannel *ctx)
+{
+  uint32_t now = HAL_GetTick();
+
+  if (CAN_Sniffer_LineHigh(ctx))
+  {
+    ctx->line_high = true;
+    ctx->stuck = false;
+  }
+  if ((now - ctx->line_tick) >= STUCK_MS)
+  {
+    if (!ctx->line_high && !ctx->stuck)
+    {
+      ctx->stuck = true;
+      FaultLog_Add(CAN_Sniffer_Part(ctx), FAULT_BUS_STUCK, ACTION_NONE, 0U, 0U);
+    }
+    ctx->line_high = false;
+    ctx->line_tick = now;
+
+#if BA2_HYPERRAM_BUFFERS
+    if (ctx->lost != ctx->lost_logged)
+    {
+      FaultLog_Add(CAN_Sniffer_Part(ctx), FAULT_FRAMES_LOST, ACTION_NONE,
+                   ctx->lost - ctx->lost_logged,
+                   (CAN_CaptureBuffer_GetCount() >= (CAN_CAPTURE_CAPACITY / 2U))
+                       ? LOST_IN_QUEUE : LOST_IN_CONTROLLER);
+      ctx->lost_logged = ctx->lost;
+    }
+#endif
+
+    /* Only a controller that sends can be bus-off, can_tx.c handles that. */
+    if (((ctx->hfdcan->Instance->CCCR & FDCAN_CCCR_INIT) == 0U) ||
+        (ctx->hfdcan->Init.Mode != FDCAN_MODE_BUS_MONITORING) ||
+        Health_IsRestarting())
+    {
+      ctx->was_stopped = false;
+    }
+    else if (!ctx->was_stopped)
+    {
+      ctx->was_stopped = true;   /* look again: it may be starting */
+    }
+    else
+    {
+      uint32_t cccr = ctx->hfdcan->Instance->CCCR;
+
+#if BA2_PRODUCTION
+      ctx->restarts++;
+      FaultLog_Add(CAN_Sniffer_Part(ctx), FAULT_CONTROLLER,
+                   ACTION_PART_RESTARTED, cccr, ctx->restarts);
+      if (!CAN_Sniffer_Restart(ctx))
+      {
+        FaultLog_PartFailed(CAN_Sniffer_Part(ctx), FAULT_CONTROLLER);
+      }
+#else
+      (void)CAN_Sniffer_Restart;
+      FaultLog_Add(CAN_Sniffer_Part(ctx), FAULT_CONTROLLER, ACTION_STOPPED,
+                   cccr, 0U);
+      FaultLog_PartFailed(CAN_Sniffer_Part(ctx), FAULT_CONTROLLER);
+#endif
+    }
+  }
+}
 
 #if BA2_CAN_TX
 /* Time stamp of the oldest frame in the receive FIFO, which is not empty. */
@@ -534,6 +710,10 @@ static void CAN_Sniffer_ProcessChannel(CAN_SnifferChannel *ctx)
   uint32_t cycle_end;
   uint32_t frames_to_drain;
   bool buffer_full;
+#if BA2_HYPERRAM_BUFFERS
+  /* The lost frames came after those that are still in the FIFO. */
+  uint32_t lost_behind = 0U;
+#endif
 #if BA2_CAN_TX
   uint8_t channel = CAN_Sniffer_ChannelNumber(ctx);
   uint32_t sent;
@@ -543,6 +723,7 @@ static void CAN_Sniffer_ProcessChannel(CAN_SnifferChannel *ctx)
   {
     return;
   }
+  CAN_Sniffer_Supervise(ctx);
 
 #if BA2_CAN_TX
   /* Before the look at the receive FIFO: if that is empty, everything
@@ -560,11 +741,17 @@ static void CAN_Sniffer_ProcessChannel(CAN_SnifferChannel *ctx)
   if ((fifo_status & FDCAN_RXF0S_RF0L) != 0U)
   {
     ctx->fifo_lost_events++;
+#if BA2_HYPERRAM_BUFFERS
+    lost_behind = 1U;
+#endif
     ctx->hfdcan->Instance->IR = FDCAN_IR_RF0L;
   }
 
   if (fill == 0U)
   {
+#if BA2_HYPERRAM_BUFFERS
+    ctx->lost += lost_behind;
+#endif
 #if BA2_CAN_TX
     if (sent != 0U)
     {
@@ -575,7 +762,7 @@ static void CAN_Sniffer_ProcessChannel(CAN_SnifferChannel *ctx)
     }
 #endif
 #if BA2_HYPERRAM_BUFFERS
-    CAN_Sniffer_CheckBusErrors(ctx);
+    CAN_Sniffer_CheckBus(ctx);
 #endif
     return;
   }
@@ -617,6 +804,9 @@ static void CAN_Sniffer_ProcessChannel(CAN_SnifferChannel *ctx)
     if (buffer_full)
     {
       CAN_CaptureBuffer_RecordDrop();
+#if BA2_HYPERRAM_BUFFERS
+      ctx->lost++;
+#endif
     }
     else
     {
@@ -629,15 +819,21 @@ static void CAN_Sniffer_ProcessChannel(CAN_SnifferChannel *ctx)
     frames_to_drain--;
   }
 
+#if BA2_HYPERRAM_BUFFERS
+  ctx->lost += lost_behind;
+#endif
+
   cycle_end = DWT->CYCCNT;
   if (ctx->rx_count != frames_before)
   {
     capture_cycles += (uint32_t)(cycle_end - cycle_start);
     capture_measured_frames += ctx->rx_count - frames_before;
+    ctx->last_frame_tick = HAL_GetTick();
+    ctx->any_frame = true;
   }
 
 #if BA2_HYPERRAM_BUFFERS
-  CAN_Sniffer_CheckBusErrors(ctx);
+  CAN_Sniffer_CheckBus(ctx);
 #endif
 }
 
@@ -690,6 +886,97 @@ uint32_t CAN_Sniffer_GetChannelBusErrorCount(uint8_t channel)
   ctx->bus_error_count +=
       (ctx->hfdcan->Instance->ECR & FDCAN_ECR_CEL) >> FDCAN_ECR_CEL_Pos;
   return ctx->bus_error_count;
+}
+
+CAN_BusState CAN_Sniffer_GetBusState(uint8_t channel, uint8_t *tec,
+                                     uint8_t *rec)
+{
+  const CAN_SnifferChannel *ctx = CAN_Sniffer_GetChannel(channel);
+
+  if ((ctx == NULL) || !ctx->started)
+  {
+    *tec = 0U;
+    *rec = 0U;
+    return CAN_BUS_STOPPED;
+  }
+  *tec = ctx->tec;
+  *rec = ctx->rec;
+  return ctx->state;
+}
+
+#if BA2_HYPERRAM_BUFFERS
+uint8_t CAN_Sniffer_GetStarts(uint8_t channel)
+{
+  const CAN_SnifferChannel *ctx = CAN_Sniffer_GetChannel(channel);
+
+  return (ctx != NULL) ? ctx->starts : 0U;
+}
+
+uint32_t CAN_Sniffer_GetLostFrames(uint8_t channel)
+{
+  const CAN_SnifferChannel *ctx = CAN_Sniffer_GetChannel(channel);
+
+  return (ctx != NULL) ? ctx->lost : 0U;
+}
+#endif
+
+static uint32_t CAN_Sniffer_BitRate(uint32_t prescaler, uint32_t seg1,
+                                    uint32_t seg2)
+{
+  uint32_t clocks = prescaler * (1U + seg1 + seg2);
+
+  return (clocks != 0U) ? (CAN_Sniffer_GetKernelClockHz() / clocks) : 0U;
+}
+
+/* Also called from the USB interrupt: no register that changes by reading. */
+void CAN_Sniffer_GetHealth(uint8_t channel, Health_Channel *health)
+{
+  const CAN_SnifferChannel *ctx = CAN_Sniffer_GetChannel(channel);
+  const FDCAN_InitTypeDef *init;
+
+  (void)memset(health, 0, sizeof(*health));
+  health->state = (uint8_t)CAN_BUS_STOPPED;
+  health->silent_ms = 0xFFFFFFFFU;
+  if ((ctx == NULL) || !ctx->enabled || (ctx->hfdcan == NULL))
+  {
+    return;
+  }
+  init = &ctx->hfdcan->Init;
+  health->available = 1U;
+  health->started = ctx->started ? 1U : 0U;
+  health->listen_only = (init->Mode == FDCAN_MODE_BUS_MONITORING) ? 1U : 0U;
+  health->fd = (init->FrameFormat != FDCAN_FRAME_CLASSIC) ? 1U : 0U;
+  health->state = (uint8_t)CAN_Sniffer_GetBusState(channel, &health->tec,
+                                                   &health->rec);
+  health->stuck = (ctx->started && ctx->stuck) ? 1U : 0U;
+  health->bitrate = CAN_Sniffer_BitRate(
+      init->NominalPrescaler, init->NominalTimeSeg1, init->NominalTimeSeg2);
+  health->data_bitrate = (health->fd != 0U) ? CAN_Sniffer_BitRate(
+      init->DataPrescaler, init->DataTimeSeg1, init->DataTimeSeg2) : 0U;
+  health->received = ctx->rx_count;
+  health->bus_errors = ctx->bus_error_count;
+  health->restarts = ctx->restarts;
+  if (ctx->any_frame)
+  {
+    health->silent_ms = HAL_GetTick() - ctx->last_frame_tick;
+  }
+#if BA2_HYPERRAM_BUFFERS
+  health->lost = ctx->lost +
+      CAN_Buffers_UsbLostFrames((uint8_t)(ctx - channels));
+#else
+  health->lost = ctx->fifo_lost_events;
+#endif
+#if BA2_CAN_TX
+  {
+    CAN_TxStats stats;
+
+    CAN_Tx_GetStats(channel, &stats);
+    health->sent = stats.sent;
+    health->waiting = stats.waiting;
+    health->rejected = stats.rejected;
+    health->bus_offs = stats.bus_off;
+  }
+#endif
 }
 
 uint32_t CAN_Sniffer_GetBufferedCount(void)

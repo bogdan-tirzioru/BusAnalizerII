@@ -1,6 +1,7 @@
 #include "hyperram_dma.h"
 
 #include "console.h"
+#include "health.h"
 #include "main.h"
 
 #define DMA_TIMEOUT_MS      20U
@@ -275,4 +276,8 @@ void HyperRAM_DMA_Test(void)
                  (unsigned long)HyperRAM_DMA_KiBPerSecond(cycles[1]),
                  (unsigned long)bad_words,
                  (unsigned long)failed);
+  if ((bad_words != 0U) || (failed != 0U))
+  {
+    Health_StartTestFailed(PART_HYPERRAM);
+  }
 }

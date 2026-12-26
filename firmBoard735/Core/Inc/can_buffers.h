@@ -14,7 +14,10 @@
  *
  * All records are CAN_SnifferFrame (72 bytes). Records with
  * CAN_FRAME_FLAG_EVENT are not CAN frames but CAN_EventRecord; they are kept
- * in the recordings and never sent to SocketCAN.
+ * in the recordings. gs_usb_app.c makes the error frames for the PC from them.
+ *
+ * What goes through the USB and the trigger part has a checksum. The SD card
+ * part has none yet.
  */
 
 #include "can_capture_buffer.h"
@@ -35,7 +38,10 @@ typedef enum
   CAN_EVENT_TIME = 1,       /* time marker, at least every 20 ms of traffic */
   CAN_EVENT_BUS_ERROR = 2,  /* protocol error seen by one CAN controller     */
   CAN_EVENT_FORCED = 3,     /* trigger asked for by the PC                    */
-  CAN_EVENT_FILE = 4        /* first record of a file on the SD card          */
+  CAN_EVENT_FILE = 4,       /* first record of a file on the SD card          */
+  CAN_EVENT_STATE = 5,      /* bus state changed, or BA2 lost frames          */
+  CAN_EVENT_DAMAGED = 6     /* recording only: this record was damaged in the
+                             * HyperRAM and can't be shown                    */
 } CAN_EventType;
 
 /* Same size as CAN_SnifferFrame; id holds the type, flags has EVENT set. */
@@ -53,8 +59,24 @@ typedef struct
   uint32_t count;           /* bus error: errors on this channel so far       */
   uint32_t nominal_bitrate; /* file: bit rates when BA2 set them itself       */
   uint32_t data_bitrate;
-  uint8_t reserved[24];
+  /* From version 2 on, for both channels, [0] = J5, [1] = J4: */
+  uint32_t lost[2];         /* frames lost before the queue since power-up, at
+                             * least this many                                */
+  uint8_t state[2];         /* CAN_BusState                                   */
+  uint8_t starts[2];        /* counts the starts of the channel               */
+  uint8_t tec;              /* error counters of the channel in flags         */
+  uint8_t rec;
+  uint8_t reserved[10];
 } CAN_EventRecord;
+
+typedef enum
+{
+  CAN_BUS_ACTIVE = 0,       /* numbers of Linux and gs_usb                    */
+  CAN_BUS_WARNING = 1,
+  CAN_BUS_PASSIVE = 2,
+  CAN_BUS_OFF = 3,
+  CAN_BUS_STOPPED = 4
+} CAN_BusState;
 
 typedef enum
 {
@@ -115,16 +137,25 @@ void CAN_Buffers_Service(void);
  * the SD driver's wait loops, so a slow card does not stop reception. */
 void CAN_Buffers_PollAll(void);
 
-/* USB reader. Peek() skips event records, Time() is the full time of the frame
- * that Peek() has just returned. */
+/* USB reader. Peek() also returns the event records. Time() is the full time of
+ * the frame that Peek() has just returned. */
 void CAN_Buffers_UsbStart(void);
 void CAN_Buffers_UsbStop(void);
 void CAN_Buffers_UsbFlush(void);
 const CAN_SnifferFrame *CAN_Buffers_UsbPeek(void);
 uint32_t CAN_Buffers_UsbTime(const CAN_SnifferFrame *frame);
+/* Time of the last event record that the reader has passed. */
+uint32_t CAN_Buffers_UsbMarker(void);
 void CAN_Buffers_UsbRelease(void);
 /* True when no record waits for the PC, neither in SRAM nor in HyperRAM. */
 bool CAN_Buffers_UsbEmpty(void);
+/* Frames of a channel ([0] = J5, [1] = J4) that were lost behind the queue, in
+ * the order of the stream: true once the reader is at the gap. A damaged
+ * block counts for both channels. */
+bool CAN_Buffers_UsbTakeLoss(uint32_t lost[2]);
+uint32_t CAN_Buffers_UsbLostFrames(uint8_t index);
+/* Blocks with a wrong checksum and failures of the memory test. */
+void CAN_Buffers_GetChecks(uint32_t *damaged, uint32_t *test_errors);
 
 /* Called by can_sniffer.c for each record it puts into the SRAM queue. */
 void CAN_Buffers_OnFrame(const CAN_SnifferFrame *frame, uint32_t sequence);

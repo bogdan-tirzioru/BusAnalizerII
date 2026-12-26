@@ -5,6 +5,7 @@
 #include <stdint.h>
 
 #include "can_buffers.h"
+#include "health.h"
 
 #define CAN_SNIFFER_CHANNEL_1 1U
 #define CAN_SNIFFER_CHANNEL_2 2U
@@ -18,6 +19,17 @@ uint32_t CAN_Sniffer_GetErrorCount(void);
 uint32_t CAN_Sniffer_GetChannelRxCount(uint8_t channel);
 uint32_t CAN_Sniffer_GetChannelErrorCount(uint8_t channel);
 uint32_t CAN_Sniffer_GetChannelBusErrorCount(uint8_t channel);
+/* Everything about one channel, for the status. */
+void CAN_Sniffer_GetHealth(uint8_t channel, Health_Channel *health);
+/* Bus state and error counters as last seen. Any context. */
+CAN_BusState CAN_Sniffer_GetBusState(uint8_t channel, uint8_t *tec,
+                                     uint8_t *rec);
+#if BA2_HYPERRAM_BUFFERS
+/* Counts the starts of the channel, as in the event records. */
+uint8_t CAN_Sniffer_GetStarts(uint8_t channel);
+/* Frames lost in the controller or for lack of room in the queue. */
+uint32_t CAN_Sniffer_GetLostFrames(uint8_t channel);
+#endif
 uint32_t CAN_Sniffer_GetBufferedCount(void);
 uint32_t CAN_Sniffer_GetDroppedCount(void);
 void CAN_Sniffer_DumpBufferedFrames(uint32_t count);
