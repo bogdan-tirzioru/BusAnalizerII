@@ -1,6 +1,7 @@
 # Playing log files (F4, F5)
 
-State: 2026-12-26. Passes in simulation, not yet run on the board.
+State: 2026-12-26. Passed on the board on Linux, see [Measured](#measured-on-the-board). Not yet run on
+Windows.
 
 BA2 plays a recorded log file on J4 and J5. The PC loads the frames into the RAM
 of BA2, and BA2 itself starts each one at its microsecond. Windows, Linux and USB
@@ -62,6 +63,9 @@ with ba2.open("J4", 500_000, 2_000_000) as j4:
 
 - The first moment of the file is 30 µs after BA2 gets the start command.
 - BA2 requests each frame at its microsecond. The bus starts it with the next bit.
+- At FD 1M/5M the first frame after a pause can have a bus error, a fault of the board
+  ([HW-019](HW_ISSUES.md)). The controller repeats it, so it and the frames right behind it come some
+  10 µs late.
 - After the playback `ba2 play` prints how late the frames started, per channel, measured by
   the CAN controller. This is the truth about this playback, not an estimate.
 - A frame can't start while another one is on the bus. It then starts right after it, so frames
@@ -99,6 +103,22 @@ except for a stop by command.
 a checksum. Two frames per channel already wait in the CAN controller. A timer interrupt, which
 nothing else in BA2 can delay, requests each one at its microsecond. `CAN_SENDING.md` describes
 sending from the PC, which goes on during a playback.
+
+## Measured on the board
+
+Rev B #1 on Linux, 2026-12-26, J4 and J5 on one bus, each receiving what the other one plays:
+
+| Test | Result |
+| --- | --- |
+| 10,000 to 13,000 frames with pauses, classic 1M and FD 1M/2M | Each frame starts 1 to 2 µs after its time. Received within 1.2 µs of the recorded distance |
+| The same at classic 500k, where one bit takes 2 µs | 2 to 4 µs, received within 1.2 µs |
+| The same at FD 1M/5M | As at 1M, except the first two frames: 38 and 16 µs late (HW-019) |
+| BA2's own part of the delay | 0 µs in all these runs, also with the bus full |
+| Full bus at FD 1M/5M, 768,296 frames in 60 s | Every frame once, loaded in 3.4 s, never fewer than 47,712 frames in RAM |
+| The PC pauses for 1.5 s in it | Complete, at least 32,304 frames in RAM |
+| The PC pauses for 6 s | Ends with "the PC did not refill BA2's RAM in time" |
+| The generator adds 50 % load at FD 1M/5M | Complete, frames wait for the bus up to 4.9 ms |
+| Start command | 0.12 to 0.23 ms in the program. As a step of its own: `play_start.py` 0.03 s, `ba2 play-start` 0.13 s |
 
 ## Tests
 

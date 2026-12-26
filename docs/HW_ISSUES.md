@@ -278,7 +278,9 @@ Issues found in design reviews and not yet confirmed. Review each one; move it t
 - **No errors with 100 ms pauses:** J5 sending at 1M/5M, J4 at 1M/2M, J4 without rate switch, and the BA1 generator at 1M/5M.
 - **Cause:** open. It looks like HW-017, but C43 is out and the frames of the generator are clean.
 - **Effect:** late frames and rising error counters at 1M/5M. `ba2 check` and the `can_tx` profile pass, because they send without pauses.
+- **Seen with the playback (2026-12-26):** played from BA2's RAM at 1M/5M, the first frame of a file on J4 always has a bus error and comes 38 µs late. Perhaps J5 has it too: of 40 frames in 6 s that only J5 played, 23 started 10 to 64 µs late, although BA2 requested them in time.
 - **Still to check:**
+  - [ ] Bus errors of J5 in that case.
   - [ ] CANH and CANL at J4 with a scope, first frame after 100 ms pause.
   - [ ] 1M/4M, and J4 with the generator disconnected from the bus.
 - **Status:** Open

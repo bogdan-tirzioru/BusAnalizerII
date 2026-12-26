@@ -255,12 +255,11 @@ def _play(a: argparse.Namespace) -> int:
                 c.clear()            # nobody reads them here
         result = playback.wait(0.0)
         say(result.as_dict(), str(result))
-        ok = True
-        for c in opened:
+        for c in opened:             # nobody wanted them here, so it is no failure
             if c.lost:
-                say({"channel": c.name, "lost": c.lost}, f"{c.name}: {c.lost} frames lost")
-                ok = False
-        return 0 if ok else 1
+                say({"channel": c.name, "lost": c.lost},
+                    f"note: {c.name}: the PC did not take {c.lost} received frames in time")
+        return 0
 
 
 def _run(a: argparse.Namespace) -> int:
