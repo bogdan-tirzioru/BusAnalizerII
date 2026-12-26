@@ -241,6 +241,10 @@ uint8_t USBD_GS_USB_SendRecords(USBD_HandleTypeDef *pdev,
 uint8_t USBD_GS_USB_TxSlotsAvailable(USBD_HandleTypeDef *pdev);
 /* Counts the frames that the PC has taken. */
 uint32_t USBD_GS_USB_Completed(void);
+/* In usbd_conf.c. The PC asks again every few microseconds while BA2 can't take
+ * its data. HAL switches on an interrupt for each of these questions, does
+ * nothing in it, and so the main loop stood still. After a USB reset. */
+void USBD_LL_NoNakInterrupts(USBD_HandleTypeDef *pdev);
 /* Main loop: there is room again for packets of a playback. */
 void USBD_GS_USB_PlayRoom(USBD_HandleTypeDef *pdev);
 /* Main loop: take the frame of the PC that found no room before. Until then

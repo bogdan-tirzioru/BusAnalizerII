@@ -199,6 +199,7 @@ static uint8_t USBD_GS_USB_Init(USBD_HandleTypeDef *pdev, uint8_t cfgidx)
   UNUSED(cfgidx);
   (void)USBD_memset(&gs_handle, 0, sizeof(gs_handle));
   GS_USB_Stats_Init();
+  USBD_LL_NoNakInterrupts(pdev);
 
   pdev->pClassDataCmsit[pdev->classId] = &gs_handle;
   pdev->pClassData = &gs_handle;

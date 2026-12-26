@@ -36,6 +36,7 @@ static uint64_t now_us = 0x100000000ULL - 2000000ULL;
 uint32_t sim_primask;
 Plain sim_core;
 Timer sim_tim3;
+void USBD_LL_NoNakInterrupts(USBD_HandleTypeDef *) {}
 uint32_t sim_priority[SIM_IRQS] = {15U, 15U, 15U, 15U};
 bool sim_stalled, sim_tim3_on, sim_tim3_pending;
 FDCAN_HandleTypeDef hfdcan1, hfdcan3;

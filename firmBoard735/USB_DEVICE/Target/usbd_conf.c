@@ -56,6 +56,13 @@ USBD_StatusTypeDef USBD_Get_USB_Status(HAL_StatusTypeDef hal_status);
 /* Private functions ---------------------------------------------------------*/
 
 /* USER CODE BEGIN 1 */
+void USBD_LL_NoNakInterrupts(USBD_HandleTypeDef *pdev)
+{
+  USB_OTG_GlobalTypeDef *USBx = ((PCD_HandleTypeDef *)pdev->pData)->Instance;
+  uint32_t USBx_BASE = (uint32_t)USBx;
+
+  USBx_DEVICE->DOEPMSK &= ~USB_OTG_DOEPMSK_NAKM;
+}
 /* USER CODE END 1 */
 
 /*******************************************************************************

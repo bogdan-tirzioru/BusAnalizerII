@@ -10,6 +10,7 @@ that each channel receives what the other one plays:
            Each must start at its microsecond, measured by the channel that receives it.
   full     as many frames as the bus can take, more than fit into BA2's RAM at the high bit
            rates, while J5 also sends frames of its own. Every frame must arrive once.
+           In the middle of the refill the PC pauses for 0.3 s and has to catch up.
 
 Both compare every frame. A CAN generator on the bus must have the same bit rates and be
 quiet; station.py does that. Needs the package in python/. Exit 0 = pass, 1 = fail,
@@ -73,6 +74,18 @@ def received(channel, count, seconds):
     return out
 
 
+def pause_refill(playback, after=100, seconds=0.3):
+    """The program on the PC gets no time for a moment, as on any busy PC."""
+    write_, count = playback._board.play_write, itertools.count()
+
+    def slow(data):
+        if next(count) == after:
+            time.sleep(seconds)
+        write_(data)
+
+    playback._board.play_write = slow
+
+
 def play(ba2, bus, seconds, full, seed, folder):
     """(problems, text)"""
     plan = make(ba2, bus, seconds * (1.5 if full else 1), full, seed)
@@ -87,6 +100,8 @@ def play(ba2, bus, seconds, full, seed, folder):
             load = time.perf_counter() - begin
             for c in open_.values():
                 c.clear()
+            if full:
+                pause_refill(playback)
             playback.start()
             own = []
             if full:                    # the test program sends as well
