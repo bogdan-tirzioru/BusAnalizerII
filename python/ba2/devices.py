@@ -8,7 +8,7 @@ from dataclasses import dataclass, field
 
 import can
 
-from . import linux, usb
+from . import control, linux, usb
 from .channel import Channel
 from .database import Database
 from .errors import Ba2Error
@@ -70,7 +70,7 @@ def _find(serial: str | None, interface: str, connector: str, wait: float) -> De
 def open(connector: str = "J4", *, bitrate: int = 1_000_000,
          data_bitrate: int | None = None, listen_only: bool = False,
          database=None, serial: str | None = None, interface: str | None = None,
-         wait: float = 0.0) -> Channel:
+         wait: float = 0.0, allow_loss: bool = False) -> Channel:
     """Open J4 or J5 of a BA2.
 
     bitrate:      1 Mbit/s if not given.
@@ -84,6 +84,8 @@ def open(connector: str = "J4", *, bitrate: int = 1_000_000,
                   simulated bus. The environment variable BA2_INTERFACE sets
                   another default.
     wait:         seconds to wait for BA2 to appear, for example after a reset.
+    allow_loss:   only count the frames that BA2 could not bring to the PC
+                  (channel.lost). Otherwise reading raises FramesLost at the gap.
     """
     connector = connector.upper()
     if connector not in CONNECTORS:
@@ -108,4 +110,11 @@ def open(connector: str = "J4", *, bitrate: int = 1_000_000,
         raise
     except (can.CanError, OSError) as e:
         raise Ba2Error(f"can't open {connector} ({name}): {e}") from e
-    return Channel(bus, connector, timing.fd, listen_only, database, on_close, exact)
+    if device.interface != "virtual":
+        try:                         # for the times in BA2's error log
+            with control.Board(device.serial, wait=0.2) as board:
+                board.set_time()
+        except Ba2Error:             # older firmware, or no rights: the log says "not set"
+            pass
+    return Channel(bus, connector, timing.fd, listen_only, database, on_close, exact,
+                   bitrate, data_bitrate, allow_loss)

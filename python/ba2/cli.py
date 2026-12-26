@@ -8,10 +8,13 @@
   ba2 receive J5 --seconds 5 -d network.arxml
   ba2 receive J5 --message EngineStatus -d network.dbc     stops at the first one
   ba2 check                                     J4 and J5 on one bus: every frame
+  ba2 load J4 --bitrate 500k                    how full the bus is
+  ba2 version | status | errors                 firmware, state and error log of BA2
+  ba2 restart                                   restart BA2 and wait until it is back
   ba2 ecu status                                a command for the emulated ECU on BA1
 
 With --json each line of the output is one JSON object. Exit code: 0 = all right,
-1 = the check failed or the message did not come, 2 = setup problem.
+1 = the check failed, the message did not come or BA2 lost frames, 2 = setup problem.
 """
 from __future__ import annotations
 
@@ -19,13 +22,15 @@ import argparse
 import json
 import sys
 import time
+from dataclasses import asdict
 
 import can
 
+from . import control
 from .check import BIT_RATES, check
 from .devices import INTERFACES, devices, open
 from .ecu import Console
-from .errors import Ba2Error, NotAcknowledged, NotReceived
+from .errors import Ba2Error, FramesLost, NotAcknowledged, NotReceived
 from .frame import Frame
 
 
@@ -67,6 +72,16 @@ def _parser() -> argparse.ArgumentParser:
     p.add_argument("--message", help="only wait for this name or ID")
     p.add_argument("--acknowledge", action="store_true",
                    help="take part in the bus instead of only listening")
+    p = sub.add_parser("load", parents=[bus, choose, board], help="show how full the bus is")
+    p.add_argument("--seconds", type=float, default=1.0, metavar="S",
+                   help="for one value (default: 1)")
+    p.add_argument("--count", type=int, default=1, help="number of values (default: 1)")
+    for name, text in (("version", "firmware and board"), ("status", "how BA2 is"),
+                       ("errors", "BA2's error log"),
+                       ("restart", "restart BA2 and wait until it is back")):
+        p = sub.add_parser(name, help=text)
+        p.add_argument("--serial", help="serial number, if several BA2 are connected")
+        p.add_argument("--json", action="store_true", help="output for programs")
     p = sub.add_parser("check", parents=[choose, board],
                        help="send between J4 and J5 and compare every frame")
     p.add_argument("--frames", type=int, default=500, help="per run and channel (default: 500)")
@@ -162,6 +177,18 @@ def _run(a: argparse.Namespace) -> int:
                 print(json.dumps({"reply": line}) if a.json else line)
         return 0
 
+    if a.command in ("version", "status", "errors", "restart"):
+        answer = getattr(control, a.command)(a.serial)
+        for item in answer if isinstance(answer, list) else [answer]:
+            if a.json:
+                print(json.dumps(item.as_dict() if isinstance(item, control.Status)
+                                 else asdict(item)))
+            else:
+                print(item)
+        if answer == [] and not a.json:
+            print("no errors since power-up")
+        return 0
+
     options = {"serial": a.serial, "interface": a.interface, "wait": a.wait}
     if a.command == "check":
         rates = BIT_RATES
@@ -174,9 +201,19 @@ def _run(a: argparse.Namespace) -> int:
             ok = ok and result.ok
         return 0 if ok else 1
 
-    listen_only = a.command == "receive" and not a.acknowledge
+    listen_only = a.command == "load" or a.command == "receive" and not a.acknowledge
     with open(a.channel, bitrate=a.bitrate, data_bitrate=a.data_bitrate, database=a.database,
               listen_only=listen_only, **options) as channel:
+        if a.command == "load":
+            for _ in range(a.count):
+                load = channel.load(a.seconds)
+                channel.clear()
+                print(json.dumps({"channel": a.channel, "load": round(load, 4), "lost": channel.lost,
+                                  "bus_errors": channel.bus_errors}) if a.json else
+                      f"{a.channel} {load:.1%}"
+                      + (f", {channel.bus_errors} bus errors" if channel.bus_errors else "")
+                      + (f", {channel.lost} frames lost" if channel.lost else ""), flush=True)
+            return 1 if channel.lost else 0
         if a.command == "send":
             name, extended = _message(a.message, channel.database)
             data = _data(name, a.data)
@@ -195,9 +232,17 @@ def _run(a: argparse.Namespace) -> int:
         else:
             end = time.monotonic() + a.seconds
             while (left := end - time.monotonic()) > 0:
-                frame = channel.receive(left)
+                try:
+                    frame = channel.receive(left)
+                except FramesLost as e:
+                    print(json.dumps({"lost": e.count}) if a.json else f"LOST: {e}", flush=True)
+                    continue
                 if frame:
                     show(frame, a.json)
+            if channel.bus_errors:
+                text = f"{channel.bus_errors} bus errors, the last a {channel.last_bus_error}"
+                print(json.dumps({"bus_errors": channel.bus_errors}) if a.json else text)
+            return 1 if channel.lost else 0
     return 0
 
 
@@ -205,7 +250,7 @@ def main(argv: list[str] | None = None) -> int:
     a = _parser().parse_args(argv)
     try:
         return _run(a)
-    except (NotReceived, NotAcknowledged) as e:
+    except (NotReceived, NotAcknowledged, FramesLost) as e:
         error, code = e, 1
     except (Ba2Error, can.CanError, ValueError) as e:
         error, code = e, 2

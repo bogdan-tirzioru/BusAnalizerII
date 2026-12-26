@@ -5,6 +5,7 @@ from __future__ import annotations
 import struct
 import sys
 import time
+import warnings
 
 import can
 
@@ -14,6 +15,7 @@ from .timing import Timing
 VID, PID = 0x1209, 0x2323
 BREQ_TIMESTAMP = 6
 FEATURE_HW_TIMESTAMP = 1 << 4
+FEATURE_BERR_REPORTING = 1 << 12
 PRODUCT = "BusAnalyzerII gs_usb"
 HINT = ("Is it plugged in? Windows needs a firmware with the USB description for Windows "
         "(docs/WINDOWS.md), Linux the rights to the USB device (hil/udev/99-busanalizer-usb.rules)")
@@ -97,11 +99,15 @@ def open_bus(name: str, timing: Timing, listen_only: bool) -> can.BusABC:
         # Before the first channel is on the bus: its frames need the clock.
         if board.bt_const.feature & FEATURE_HW_TIMESTAMP and not isinstance(board._clock, _Clock):
             board._clock = _Clock(board)
-        return _open(name, timing, listen_only)
+        return _open(name, timing, listen_only,
+                     bool(board.bt_const.feature & FEATURE_BERR_REPORTING))
     finally:
         board.release()          # the bus holds it now
 
 
-def _open(name: str, timing: Timing, listen_only: bool) -> can.BusABC:
+def _open(name: str, timing: Timing, listen_only: bool, error_frames: bool) -> can.BusABC:
+    # The package warns of lost frames, ba2.Channel raises an error for them.
+    warnings.filterwarnings("ignore", "gs_usb_fd: the device dropped frames", RuntimeWarning)
     return can.Bus(interface="gs_usb_fd", channel=name, timing=timing.python_can(),
-                   listen_only=listen_only, receive_own_messages=True)
+                   listen_only=listen_only, receive_own_messages=True,
+                   error_frames=error_frames)

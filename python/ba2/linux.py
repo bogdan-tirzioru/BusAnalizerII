@@ -145,9 +145,12 @@ def open_bus(name: str, timing: Timing, listen_only: bool
         if up and _in_use(name):
             raise Ba2Error(f"{name} is in use with other settings. Close the other program, or "
                            "use the same bit rates and listen_only")
-        _set(name, [down, ["link", "set", "dev", name, "type", "can",
-                           *timing.ip_arguments(listen_only)],
-                    ["link", "set", "dev", name, "up"]])
+        settings = ["link", "set", "dev", name, "type", "can", *timing.ip_arguments(listen_only)]
+        go = ["link", "set", "dev", name, "up"]
+        try:
+            _set(name, [down, [*settings, "berr-reporting", "on"], go])
+        except Ba2Error:             # firmware without reports of bus errors
+            _set(name, [down, settings, go])
 
         def on_close() -> None:      # BA2 leaves the bus and drops unsent frames
             if not _in_use(name):

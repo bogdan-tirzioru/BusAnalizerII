@@ -101,7 +101,7 @@ def test_sets_the_bit_rate(pc):
         assert pc.commands() == [
             "link set dev can2 down",
             "link set dev can2 type can bitrate 1000000 sample-point 0.875 sjw 10 dbitrate 5000000 "
-            "dsample-point 0.813 dsjw 3 fd on listen-only off",
+            "dsample-point 0.813 dsjw 3 fd on listen-only off berr-reporting on",
             "link set dev can2 up"]
     assert pc.commands()[3:] == ["link set dev can2 down"]
     assert pc.buses == [{"interface": "socketcan", "channel": "can2", "fd": True,
