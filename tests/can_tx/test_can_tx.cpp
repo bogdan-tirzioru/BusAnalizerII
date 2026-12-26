@@ -160,7 +160,8 @@ void Reg::operator=(uint32_t v)
 {
   if (kind == R_RXF0A)
   { CHECK(v == can->rx_get && can->rx_fill); can->rx_get = (v + 1) % 64; can->rx_fill--; }
-  if (kind == R_IR) { can->ir &= ~v; if (v & FDCAN_IR_RF0L) { can->overrun = false; } }
+  /* the error flag comes back until PSR has been read */
+  if (kind == R_IR) { can->ir &= ~v; if (can->lec != 0 && can->lec != 7) { can->ir |= FDCAN_IR_PEA; } if (v & FDCAN_IR_RF0L) { can->overrun = false; } }
   if (kind == R_TXBCR)
   {
     for (uint32_t i = 0; i < 6; i++)   /* on the bus: this attempt is the last */
@@ -719,6 +720,9 @@ static void TestNoAcknowledge(void)
 static void TestBusOff(void)
 {
   uint32_t before = Stats(0).bus_off;
+#if TEST_HYPERRAM
+  uint32_t errors = CAN_Sniffer_GetChannelBusErrorCount(CAN_SNIFFER_CHANNEL_1);
+#endif
   Up(0, true); want_berr = true; Up(1, true); want_berr = false; Run(2); Forget();
   for (int i = 0; i < 2000; i++) { host[0].queue.push_back(Next(true, 0x100)); }
   for (int i = 0; i < 4; i++) { Run(5); fail_frames = 32U; Run(130); }
@@ -727,6 +731,11 @@ static void TestBusOff(void)
   CHECK(host[1].got.size() == 2000U);
   CHECK(Stats(0).bus_off == before + 4U);
   CHECK(faults[PART_CAN_J4][FAULT_BUS_OFF] == 4U);
+#if TEST_HYPERRAM
+  errors = CAN_Sniffer_GetChannelBusErrorCount(CAN_SNIFFER_CHANNEL_1) - errors;
+  printf("  %u of %u bus errors counted\n", errors, 4U * 32U);
+  CHECK(errors <= 4U * 32U && errors > 110U);   /* two in one pass count once */
+#endif
 #if TEST_HYPERRAM
   uint32_t off = 0, back = 0, single = 0;
   for (const Fault &f : host[0].errors)

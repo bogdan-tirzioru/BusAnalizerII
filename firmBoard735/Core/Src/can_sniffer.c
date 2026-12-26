@@ -578,18 +578,24 @@ static void CAN_Sniffer_CheckBus(CAN_SnifferChannel *ctx)
 
   if ((flags & CAN_IR_PROTOCOL) != 0U)
   {
-    ctx->protocol_errors++;
-    ctx->errors_seen++;
-    error_event = (ctx->protocol_errors == 1U) ||
-                  ((now - ctx->last_error_us) >= ERROR_EVENT_US);
+    /* The flags come back until PSR is read, which sets the kind of the error
+     * to "no change". So this kind means that the error is counted already. */
+    psr = can->PSR;
+    if (((psr & FDCAN_PSR_LEC) != FDCAN_PSR_LEC) ||
+        ((psr & FDCAN_PSR_DLEC) != FDCAN_PSR_DLEC))
+    {
+      ctx->protocol_errors++;
+      ctx->errors_seen++;
+      error_event = (ctx->protocol_errors == 1U) ||
+                    ((now - ctx->last_error_us) >= ERROR_EVENT_US);
+    }
   }
   if (flags != 0U)
   {
     can->IR = flags;
   }
 
-  /* Reading PSR clears the kind of the last error, so read it only when there
-   * is something to learn: now and then as long as the state is not normal. */
+  /* Without an error only now and then, as long as the state is not normal. */
   if (error_event || ctx->check_state || ((flags & CAN_IR_STATE) != 0U) ||
       (((ctx->state != CAN_BUS_ACTIVE) || (ctx->tec != 0U) ||
         (ctx->rec != 0U)) &&
@@ -597,7 +603,19 @@ static void CAN_Sniffer_CheckBus(CAN_SnifferChannel *ctx)
   {
     ctx->last_check_us = now;
     ctx->check_state = false;
-    psr = can->PSR;
+    if ((flags & CAN_IR_PROTOCOL) == 0U)
+    {
+      uint32_t kind;
+
+      psr = can->PSR;
+      kind = psr & FDCAN_PSR_LEC;
+      if ((kind != 0U) && (kind != FDCAN_PSR_LEC))
+      {
+        /* It came after the look at the flags. */
+        ctx->protocol_errors++;
+        ctx->errors_seen++;
+      }
+    }
     ecr = can->ECR;
     CAN_Sniffer_CountErrors(ctx, ecr);
     CAN_Sniffer_SetState(ctx, psr, ecr);
