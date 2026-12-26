@@ -95,6 +95,46 @@ Good to know:
 - **Times** come from the clock of the PC, not from BA2 (F10).
 - All errors are `ba2.Ba2Error`. Everything else of python-can is at `channel.bus`.
 
+## An emulated ECU
+
+The BA1 board can play the ECU (F52), so a test can be tried before there is a real
+one. The messages come from the same DBC or ARXML file:
+
+```python
+with ba2.EmulatedEcu("network.dbc", data_bitrate=2_000_000) as ecu:
+    ecu.copy("EngineData", "EngineSpeed", "EngineStatus", "MeasuredSpeed")
+    ecu.set_when("EngineData", "EngineSpeed", ">", 0, "EngineStatus", "State", "Running")
+    ecu.answer("EngineData", "EngineStatus", delay=0.005)
+    ecu.send_every("EngineLog", 0.1, counter="Counter")
+    ecu.start()
+```
+
+| Function | What the ECU does |
+| --- | --- |
+| `message(name, {signal: value})` | Sets the values of a message it sends, also while it runs |
+| `send_every(name, seconds, counter=signal)` | Sends it in cycles. The counter goes up by 1 each time |
+| `copy(received, signal, message, target)` | Copies a received signal to a sent one with the same scaling |
+| `set_when(received, signal, ">", value, message, target, new)` | Sets a signal when a received one fits: `=` `!=` `<` `<=` `>` `>=` |
+| `answer(received, message, delay, when=(signal, ">", value))` | Sends a message this long after another one has arrived. Enter it after its `copy` and `set_when` |
+| `missing(message)`, `late(message, seconds)`, `wrong(message, signal, value)` | Faults, with `times=` only for the next messages. `no_fault(message)` ends them |
+| `restart(seconds)` | Leaves the bus at once and comes back with the first values |
+| `start()`, `stop()`, `status()` | `status()` has counters such as `answers` and `dropped` |
+
+- BA1 needs the `generator_CAN` firmware with the emulated ECU, from the
+  [BusAnalizer repository](https://github.com/bogdan-tirzioru/BusAnalizer/tree/master/generator_CAN).
+  It is found by its USB name. Set `port=` or `BA1_PORT` for another port.
+- While BA1 is the ECU it isn't the CAN generator. Opening it stops the generator.
+- Only one program can use BA1 at a time.
+- Bit rates: 125k, 250k, 500k, 1M, with CAN FD data at 1M, 2M, 4M, 5M.
+- It can't use floating point or multiplexed signals, and has no checksums yet (F21).
+- The emulated ECU follows our own reading of the standards. A real ECU is still
+  needed at the end.
+
+[examples/test_emulated_ecu.py](examples/test_emulated_ecu.py) tests all of it with both
+boards. It passed on Windows on 2026-12-26: three runs with 52 tests each, none failed. It has not
+run on Linux with the boards yet. The PC saw an answer that was set to 20 ms after 11 to 31 ms,
+because the times come from the PC (F10). So don't test single answers more closely than that. `ba2 ecu status` sends a single command to BA1.
+
 ## Command
 
 ```bash
@@ -128,6 +168,9 @@ setup problem. `ba2 receive` only listens, unless `--acknowledge` is given.
 pip install -e "./python[test]"
 cd python && BA2_INTERFACE=virtual pytest
 ```
+
+The test of the emulated ECU can also run the C code of its firmware on the PC (needs
+gcc): set `BA1_REPO` to the folder of the BusAnalizer repository.
 
 They run on GitHub for Windows and Linux (`.github/workflows/python.yml`). To run
 the one with real Linux sockets by hand:
