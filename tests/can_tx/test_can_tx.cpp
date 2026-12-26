@@ -189,13 +189,16 @@ HAL_StatusTypeDef HAL_FDCAN_Init(FDCAN_HandleTypeDef *h)
   return HAL_OK;
 }
 HAL_StatusTypeDef HAL_FDCAN_DeInit(FDCAN_HandleTypeDef *h) { Can(h)->ready = false; return HAL_OK; }
+/* Only this clears the error counters. The other channel must not run. */
+void SimFdcanReset(void)
+{ for (SimCan &c : can) { CHECK(!c.busy); c.ready = false; c.tec = c.ir = 0; } }
 HAL_StatusTypeDef HAL_FDCAN_Start(FDCAN_HandleTypeDef *h)
 {
   SimCan *c = Can(h);
   CHECK(c->ready && !c->busy);
   if (c->normal && c->fd && h->Init.DataPrescaler <= 2U) { CHECK(c->tdc); }
   c->busy = true; c->init = false; c->started = now_us; c->rx_get = c->rx_fill = 0;
-  c->events.clear(); c->tx_get = c->tx_fill = 0; c->ir = c->tec = 0; c->lec = 7; c->overrun = false;
+  c->events.clear(); c->tx_get = c->tx_fill = 0; c->ir = 0; c->lec = 7; c->overrun = false;
   for (Buf &b : c->buf) { b.pending = b.cancel = false; }
   return HAL_OK;
 }
@@ -806,6 +809,27 @@ static void TestRejected(void)
 
 #endif
 
+/* What an earlier session did to the error counters is not told again. */
+static void TestOldCounters(void)
+{
+  uint8_t t, r;
+  can[0].tec = 200; can[1].tec = 200;
+  Up(1, true, true); Run(20);                    /* the other is off: cleared */
+  CHECK(can[0].tec == 0 && can[1].tec == 0);
+  CHECK(CAN_Sniffer_GetBusState(CAN_SNIFFER_CHANNEL_1, &t, &r) == CAN_BUS_ACTIVE);
+  can[0].tec = 200;
+  Up(0, true, true); Run(20);
+  CHECK(can[0].tec == 200);
+#if TEST_HYPERRAM
+  CHECK(CAN_Sniffer_GetBusState(CAN_SNIFFER_CHANNEL_2, &t, &r) == CAN_BUS_ACTIVE);
+  CHECK(host[0].errors.empty());
+  can[0].tec = 130; can[0].ir |= FDCAN_IR_EP; Run(20);       /* but news is */
+  CHECK(CAN_Sniffer_GetBusState(CAN_SNIFFER_CHANNEL_2, &t, &r) == CAN_BUS_PASSIVE && t == 130U);
+#endif
+  Down(0); Down(1); Run(2); can[0].tec = 0;
+  printf("error counters of an earlier session: not told\n");
+}
+
 static void TestListenOnly(void)
 {
   uint32_t sent = Stats(0).sent;
@@ -865,6 +889,7 @@ int main(int argc, char **)
 #if TEST_CAN_TX
   TestTraffic(true, 4000); TestTraffic(false, 2000);
   TestNoAcknowledge(); TestBusOff(); TestRestart(); TestManyOpen(); TestRejected();
+  TestOldCounters();
   TestListenOnly(); TestPcStall(); TestTraffic(true, 500);
 #if TEST_HYPERRAM
   TestSparse(); TestLoss(); TestSendingOff();
@@ -873,6 +898,7 @@ int main(int argc, char **)
   CHECK(now_us > 0x100000000ULL);
 #else
   CHECK(Up(0, true) != USBD_OK); Run(5); CHECK(!can[0].busy);
+  TestOldCounters();
   TestListenOnly();
   Up(0, true, true); Up(1, true, true); Run(2); Forget();
   /* The ECU gets its acknowledge from a node the simulation doesn't have. */

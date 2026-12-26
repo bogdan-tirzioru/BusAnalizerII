@@ -4,7 +4,10 @@ F8 (lost frames), F9 (bus errors), F12 (non-stop operation), F13 (version and st
 (restart by command), F29 (supervision), F30 (reset reason), F31 (local time) and F49 (bus load) of
 the [feature list](FEATURE_LIST.md).
 
-State: 2026-12-26. Tested on a PC with simulated hardware. **Not yet run on the board.**
+State: 2026-12-26. Tested on the board, Windows 11 and the J-Link: crashes and hangs in both builds,
+100 % load at 1M/5M (0 of 860,000 frames lost, processor load 44 %), 92,630 frames per channel lost
+on purpose and all of them reported, bus-off 48 times, bus load within 0.2 points. **Not yet tested:
+the production build over USB, Linux, faults of the HyperRAM and the supply on the board, a 72 h run.**
 
 ## Ask BA2
 
@@ -83,6 +86,10 @@ in `channel.lost`. Bus errors never fail a test by themselves: see `channel.bus_
 `ip link set can0 type can ... berr-reporting on`, at most one report per frame of the bus.
 `ip -details -statistics link show can0` shows the state and the counters. A loss also counts as
 `rx_over_errors`.
+
+The state belongs to the session: the error counters of an earlier one are cleared when both channels
+were off, and not reported otherwise. Only a channel that sends while the other one stays open can
+start as `warning` or `passive`, because it really is.
 
 The number of lost frames can be too high or too low when the HyperRAM damaged a block, because the
 damaged block can't tell what was in it.

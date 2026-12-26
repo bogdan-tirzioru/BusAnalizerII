@@ -13,6 +13,7 @@ from .errors import Ba2Error
 from .timing import Timing
 
 VID, PID = 0x1209, 0x2323
+BREQ_MODE = 2
 BREQ_TIMESTAMP = 6
 FEATURE_HW_TIMESTAMP = 1 << 4
 FEATURE_BERR_REPORTING = 1 << 12
@@ -88,14 +89,29 @@ def has_exact_times(bus: can.BusABC) -> bool:
     return bool(bus._dev.bt_const.feature & FEATURE_HW_TIMESTAMP)
 
 
+def _start_clean(board, timeout_error: type[Exception]) -> None:
+    """Takes the channels off the bus that a killed program left on, and drops the last
+    frames that nobody collected."""
+    for channel in range(board.channel_count):
+        board.ctrl_out(BREQ_MODE, bytes(8), channel)
+    end = time.monotonic() + 0.5
+    while time.monotonic() < end:
+        try:
+            board.usb.read(board.ep_in, 512, 20)
+        except timeout_error:
+            return
+
+
 def open_bus(name: str, timing: Timing, listen_only: bool) -> can.BusABC:
-    device, _ = _package()
+    device, usb_core = _package()
     serial, _, number = name.rpartition("@")
     try:
         board, _ = device.GsUsbDevice.acquire_channel(serial, int(number))
     except LookupError as e:
         raise can.CanInitializationError(str(e)) from e
     try:
+        if board._reader is None:        # no channel is open, and only we have BA2
+            _start_clean(board, usb_core.USBTimeoutError)
         # Before the first channel is on the bus: its frames need the clock.
         if board.bt_const.feature & FEATURE_HW_TIMESTAMP and not isinstance(board._clock, _Clock):
             board._clock = _Clock(board)

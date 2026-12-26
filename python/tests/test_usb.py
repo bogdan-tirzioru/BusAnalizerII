@@ -145,6 +145,15 @@ def test_times_of_ba2(board):
         assert j4.bus._dev._clock is j5.bus._dev._clock
 
 
+def test_starts_clean(board):
+    """A program was killed: its channel is still on, and a frame waits."""
+    board.mode[1] = 0x10
+    board.to_pc.put(struct.pack("<IIBBBB", RECEIVED, 0x77, 1, 0, 0, 0) + bytes(12))
+    with ba2.open("J4", interface="usb") as j4:
+        assert board.mode[1] is None
+        assert j4.receive(0.2) is None
+
+
 def test_firmware_without_times(board):
     board.has_times = False
     results = list(check(50, [(1_000_000, 2_000_000)], interface="usb"))

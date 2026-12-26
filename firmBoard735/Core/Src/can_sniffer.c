@@ -83,6 +83,7 @@ typedef struct
   uint32_t rx_count;
   uint32_t error_count;
   uint32_t bus_error_count;
+  uint32_t errors_seen;        /* protocol errors since CEL was read      */
   uint32_t fifo_lost_events;
   uint32_t max_fifo_fill;
   uint32_t stress_expected_counter;
@@ -98,6 +99,7 @@ typedef struct
   uint32_t last_check_us;
   bool check_state;            /* first look after a start                */
 #endif
+  uint32_t old_counters;       /* listen-only: left by the last session   */
   CAN_BusState state;
   uint8_t tec;
   uint8_t rec;
@@ -342,6 +344,16 @@ static bool CAN_Sniffer_ConfigureChannel(CAN_SnifferChannel *ctx,
 #define CAN_IR_PROTOCOL (FDCAN_IR_PEA | FDCAN_IR_PED)
 #define CAN_IR_STATE    (FDCAN_IR_EP | FDCAN_IR_EW | FDCAN_IR_BO)
 
+/* CEL counts only the errors that raise an error counter, for example not a
+ * missing acknowledge while error passive. Clears CEL. */
+static void CAN_Sniffer_CountErrors(CAN_SnifferChannel *ctx, uint32_t ecr)
+{
+  uint32_t cel = (ecr & FDCAN_ECR_CEL) >> FDCAN_ECR_CEL_Pos;
+
+  ctx->bus_error_count += (cel > ctx->errors_seen) ? cel : ctx->errors_seen;
+  ctx->errors_seen = 0U;
+}
+
 static bool CAN_Sniffer_StartChannel(CAN_SnifferChannel *ctx)
 {
   if (!ctx->enabled)
@@ -353,6 +365,10 @@ static bool CAN_Sniffer_StartChannel(CAN_SnifferChannel *ctx)
   ctx->state = CAN_BUS_ACTIVE;
   ctx->tec = 0U;
   ctx->rec = 0U;
+  /* While listening only, the counters keep what the last session left. */
+  ctx->old_counters = (ctx->hfdcan->Init.Mode == FDCAN_MODE_BUS_MONITORING) ?
+      (ctx->hfdcan->Instance->ECR & ~FDCAN_ECR_CEL) : 0U;
+  ctx->errors_seen = 0U;
   ctx->stuck = false;
   ctx->line_high = false;
   ctx->line_tick = HAL_GetTick();
@@ -464,6 +480,12 @@ void CAN_Sniffer_Init(void)
 static void CAN_Sniffer_SetState(CAN_SnifferChannel *ctx, uint32_t psr,
                                  uint32_t ecr)
 {
+  if ((ctx->old_counters != 0U) &&
+      ((ecr & ~FDCAN_ECR_CEL) == ctx->old_counters))
+  {
+    return;   /* not about this session: the state stays active */
+  }
+  ctx->old_counters = 0U;
   ctx->state = ((psr & FDCAN_PSR_BO) != 0U) ? CAN_BUS_OFF :
                ((psr & FDCAN_PSR_EP) != 0U) ? CAN_BUS_PASSIVE :
                ((psr & FDCAN_PSR_EW) != 0U) ? CAN_BUS_WARNING : CAN_BUS_ACTIVE;
@@ -555,6 +577,7 @@ static void CAN_Sniffer_CheckBus(CAN_SnifferChannel *ctx)
   if ((flags & CAN_IR_PROTOCOL) != 0U)
   {
     ctx->protocol_errors++;
+    ctx->errors_seen++;
     error_event = (ctx->protocol_errors == 1U) ||
                   ((now - ctx->last_error_us) >= ERROR_EVENT_US);
   }
@@ -574,7 +597,7 @@ static void CAN_Sniffer_CheckBus(CAN_SnifferChannel *ctx)
     ctx->check_state = false;
     psr = can->PSR;
     ecr = can->ECR;
-    ctx->bus_error_count += (ecr & FDCAN_ECR_CEL) >> FDCAN_ECR_CEL_Pos;
+    CAN_Sniffer_CountErrors(ctx, ecr);
     CAN_Sniffer_SetState(ctx, psr, ecr);
   }
 
@@ -870,10 +893,9 @@ uint32_t CAN_Sniffer_GetChannelErrorCount(uint8_t channel)
   return (ctx != NULL) ? ctx->error_count : 0U;
 }
 
-/* CAN protocol errors seen on the bus (stuff, form, CRC, ...), taken from
- * the FDCAN error logging counter ECR.CEL. CEL clears on read and saturates
- * at 255, so call this at least once per second; the total is a lower bound
- * if more than 255 errors arrive between calls. */
+/* CAN protocol errors seen on the bus (stuff, form, CRC, ...). CEL clears on
+ * read and saturates at 255, so call this at least once per second; the total
+ * is a lower bound if more than 255 errors arrive between calls. */
 uint32_t CAN_Sniffer_GetChannelBusErrorCount(uint8_t channel)
 {
   CAN_SnifferChannel *ctx = CAN_Sniffer_GetChannel(channel);
@@ -883,8 +905,7 @@ uint32_t CAN_Sniffer_GetChannelBusErrorCount(uint8_t channel)
     return 0U;
   }
 
-  ctx->bus_error_count +=
-      (ctx->hfdcan->Instance->ECR & FDCAN_ECR_CEL) >> FDCAN_ECR_CEL_Pos;
+  CAN_Sniffer_CountErrors(ctx, ctx->hfdcan->Instance->ECR);
   return ctx->bus_error_count;
 }
 
@@ -1197,6 +1218,18 @@ bool CAN_Sniffer_SetDataBitTimingChannel(uint8_t channel,
   return HAL_FDCAN_Init(ctx->hfdcan) == HAL_OK;
 }
 
+/* Only a reset of all FDCANs clears the error counters, so this waits for a
+ * start at which the other channel is off. The caller initialises after it. */
+static void CAN_Sniffer_ClearErrorCounters(const CAN_SnifferChannel *ctx)
+{
+  if (!channels[0].started && !channels[1].started &&
+      ((ctx->hfdcan->Instance->ECR & ~FDCAN_ECR_CEL) != 0U))
+  {
+    __HAL_RCC_FDCAN_FORCE_RESET();
+    __HAL_RCC_FDCAN_RELEASE_RESET();
+  }
+}
+
 bool CAN_Sniffer_StartChannelHost(uint8_t channel, bool can_fd,
                                   bool listen_only)
 {
@@ -1221,6 +1254,7 @@ bool CAN_Sniffer_StartChannelHost(uint8_t channel, bool can_fd,
       listen_only ? FDCAN_MODE_BUS_MONITORING : FDCAN_MODE_NORMAL;
   ctx->hfdcan->Init.AutoRetransmission = listen_only ? DISABLE : ENABLE;
 
+  CAN_Sniffer_ClearErrorCounters(ctx);
   if (HAL_FDCAN_Init(ctx->hfdcan) != HAL_OK)
   {
     return false;

@@ -57,6 +57,9 @@ extern Timer sim_tim3;
 #define TIM_EGR_UG 1U
 #define TIM_CR1_CEN 1U
 
+void SimFdcanReset(void);
+#define __HAL_RCC_FDCAN_FORCE_RESET() SimFdcanReset()
+#define __HAL_RCC_FDCAN_RELEASE_RESET() ((void)0)
 struct GPIO_TypeDef { uint32_t IDR; };
 extern GPIO_TypeDef sim_gpio;        /* receive lines of both channels */
 #define GPIOF (&sim_gpio)

@@ -43,7 +43,7 @@ static struct
 static FaultLog_Reset reset_reason;
 static uint32_t reset_detail;
 static uint32_t previous_uptime_ms;
-static uint32_t last_added_ms;
+static uint32_t last_added_ms[PARTS][FAULTS];
 
 static uint32_t Lock(void)
 {
@@ -137,6 +137,25 @@ const char *FaultLog_ActionName(uint32_t action)
 
 /* ---- log --------------------------------------------------------------- */
 
+/* The newest line of this part about this fault, if it is of this run and
+ * about the same action. Faults of two channels take turns. */
+static bool FindSame(FaultLog_Entry *entry, FaultLog_Part part,
+                     FaultLog_Fault fault, FaultLog_Action action)
+{
+  for (uint32_t age = 0U; age < FAULT_LOG_ENTRIES; age++)
+  {
+    if (!FaultLog_Get(age, entry) || (entry->boot != kept.notes.boots))
+    {
+      return false;
+    }
+    if ((entry->part == (uint8_t)part) && (entry->fault == (uint8_t)fault))
+    {
+      return entry->action == (uint8_t)action;
+    }
+  }
+  return false;
+}
+
 void FaultLog_Add(FaultLog_Part part, FaultLog_Fault fault,
                   FaultLog_Action action, uint32_t arg0, uint32_t arg1)
 {
@@ -145,10 +164,8 @@ void FaultLog_Add(FaultLog_Part part, FaultLog_Fault fault,
   FaultLog_Entry entry;
   uint32_t *slot;
 
-  if ((kept.notes.entries != 0U) && FaultLog_Get(0U, &entry) &&
-      (entry.boot == kept.notes.boots) && (entry.part == (uint8_t)part) &&
-      (entry.fault == (uint8_t)fault) && (entry.action == (uint8_t)action) &&
-      ((now - last_added_ms) < MERGE_MS))
+  if (FindSame(&entry, part, fault, action) &&
+      ((now - last_added_ms[part][fault]) < MERGE_MS))
   {
     entry.count++;
     if (fault == FAULT_FRAMES_LOST)
@@ -172,7 +189,7 @@ void FaultLog_Add(FaultLog_Part part, FaultLog_Fault fault,
     Seal();
   }
 
-  last_added_ms = now;
+  last_added_ms[part][fault] = now;
   slot = kept.log[(entry.number - 1U) % FAULT_LOG_ENTRIES];
   {
     uint32_t words[ENTRY_WORDS];

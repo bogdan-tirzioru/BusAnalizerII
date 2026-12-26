@@ -101,6 +101,15 @@ static void TestLog(void)
     CHECK(age == 0U || e.arg0 == 50U - age);
   }
   CHECK(!FaultLog_Get(FAULT_LOG_ENTRIES, &e));
+  before = FaultLog_Total(); tick += 5000U;      /* two channels take turns */
+  for (uint32_t i = 0U; i < 5000U; i++)
+  {
+    tick += 4U;
+    FaultLog_Add(PART_CAN_J4, FAULT_FRAMES_LOST, ACTION_NONE, 1U, 0U);
+    FaultLog_Add(PART_CAN_J5, FAULT_FRAMES_LOST, ACTION_NONE, 2U, 0U);
+  }
+  CHECK(FaultLog_Total() == before + 2U);
+  CHECK(FaultLog_Get(1U, &e) && e.part == PART_CAN_J4 && e.arg0 == 5000U && e.count == 5000U);
 }
 
 static void TestFatal(void)
