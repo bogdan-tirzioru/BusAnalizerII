@@ -1,6 +1,7 @@
 # Exact frame times (F10)
 
-State: 2026-12-26. Passed on a simulated bus. Not tried on the board yet.
+State: 2026-12-26. Passed on the board on Windows 11 and on a simulated bus. Linux with
+the board isn't tested yet.
 
 BA2 measures when each frame started on the bus and sends this time to the PC
 with the frame. The delay of USB, Windows or Linux is no longer in it. This
@@ -13,7 +14,7 @@ holds for received frames and for the ones BA2 sends itself.
   first channel is opened. That moment can be off by the time of a USB request,
   usually well under 1 ms. It is the same offset for all frames.
 - **No drift correction.** Afterwards BA2's crystal counts. Against the clock of
-  the PC it can drift by some ms per minute at most. Closing and opening both
+  the PC it drifted by 3.5 ms per minute on our board, so about 0.2 s per hour. Closing and opening both
   channels sets it again. Don't use the times to compare two BA2s (F51).
 
 ## Python, on Windows and Linux
@@ -62,6 +63,20 @@ A frame record keeps only 16 bits (65 ms). The full time comes from the event
 records between the frames, at least every 20 ms of traffic. If BA2 must drop
 frames because the PC takes none for too long, it drops up to the next event
 record, so that no frame gets a wrong time.
+
+## Measured on the board
+
+Rev B #1 on Windows 11, 2026-12-26:
+
+| Test | Result |
+| --- | --- |
+| `ba2 check`, classic 1M and 500k, FD 1M/2M and 1M/5M | Nothing lost, J4 and J5 at most 1.2 µs apart |
+| Full load, FD 1M/5M, 61 s | 420,000 frames per channel, none lost, at most 1.2 µs apart, times never run backwards |
+| Emulated ECU on BA1, answer set to 20 ms, 1000 times | 20.141 to 20.174 ms after the start of the request |
+| Its message every 10 ms, 60 s | 9.80 to 10.21 ms, one message per second about 0.2 ms late (cause not known) |
+| 2 minutes of silence | Next frames have the right time |
+
+Not tested on the board: the restart of the counter after 72 minutes.
 
 Tests without the board: `tests/can_tx/run.sh`, `tests/can_buffers/run.sh` and
 `python/tests`.

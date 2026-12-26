@@ -3,6 +3,7 @@ Linux. The package python-can-gs-usb-fd talks to it."""
 from __future__ import annotations
 
 import struct
+import sys
 import time
 
 import can
@@ -48,6 +49,18 @@ def find() -> list[tuple[str, dict[int, str], bool | None]]:
     return [(p.serial, {n: f"{p.serial}@{n}" for n in (0, 1)}, None) for p in ports]
 
 
+if sys.platform == "win32" and sys.version_info < (3, 13):
+    # time.time() moves in steps of up to 16 ms there.
+    import ctypes
+
+    def _now() -> float:
+        ticks = ctypes.c_uint64()       # 100 ns since 1601
+        ctypes.windll.kernel32.GetSystemTimePreciseAsFileTime(ctypes.byref(ticks))
+        return (ticks.value - 116444736000000000) / 1e7
+else:
+    _now = time.time
+
+
 class _Clock:
     """BA2 counts microseconds in 32 bits, so from 0 again after 72 minutes. This turns
     them into the time of the PC: read once at the start, from then on BA2's clock counts.
@@ -57,9 +70,9 @@ class _Clock:
 
     def __init__(self, board):
         def read():
-            before = time.time()
+            before = _now()
             us, = struct.unpack("<I", board.ctrl_in(BREQ_TIMESTAMP, 4))
-            after = time.time()
+            after = _now()
             return after - before, (before + after) / 2 - us / 1e6
         self.zero = min(read() for _ in range(5))[1]     # the fastest answer is the best
 

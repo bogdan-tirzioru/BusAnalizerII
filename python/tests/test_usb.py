@@ -14,7 +14,7 @@ from python_can_gs_usb_fd import device
 import ba2
 from ba2 import Ba2Error, NotAcknowledged
 from ba2.check import BIT_RATES, check
-from ba2.usb import _Clock
+from ba2.usb import _Clock, _now
 
 RECEIVED = 0xFFFFFFFF
 
@@ -211,3 +211,11 @@ def test_channel_is_in_use(board):
     with ba2.open("J4", interface="usb"):
         with pytest.raises(Ba2Error, match="already open"):
             ba2.open("J4", interface="usb")
+
+
+def test_time_of_the_pc_has_no_steps():
+    assert abs(_now() - time.time()) < 0.1
+    start, seen = time.perf_counter(), set()
+    while time.perf_counter() - start < 0.05:
+        seen.add(_now())
+    assert len(seen) > 100          # steps of 16 ms would give 4
