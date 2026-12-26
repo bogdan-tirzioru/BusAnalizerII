@@ -12,6 +12,8 @@ dependencies = [
     # 4.6 refuses the fine bit timing of BA2 for classic CAN.
     "python-can>=4.7,<5",
     "cantools>=46",
+    # The emulated ECU on the BA1 board.
+    "pyserial>=3.5",
     # Windows reaches BA2 through this package. It is young, so its version is
     # fixed: look at the changes before raising it.
     "python-can-gs-usb-fd==0.2.0; sys_platform == 'win32'",

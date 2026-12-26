@@ -8,6 +8,7 @@
   ba2 receive J5 --seconds 5 -d network.arxml
   ba2 receive J5 --message EngineStatus -d network.dbc     stops at the first one
   ba2 check                                     J4 and J5 on one bus: every frame
+  ba2 ecu status                                a command for the emulated ECU on BA1
 
 With --json each line of the output is one JSON object. Exit code: 0 = all right,
 1 = the check failed or the message did not come, 2 = setup problem.
@@ -23,6 +24,7 @@ import can
 
 from .check import BIT_RATES, check
 from .devices import INTERFACES, devices, open
+from .ecu import Console
 from .errors import Ba2Error, NotAcknowledged, NotReceived
 from .frame import Frame
 
@@ -69,6 +71,12 @@ def _parser() -> argparse.ArgumentParser:
                        help="send between J4 and J5 and compare every frame")
     p.add_argument("--frames", type=int, default=500, help="per run and channel (default: 500)")
     p.add_argument("--only", metavar="RATE[/RATE]", help="one bus setting, such as 1M/2M")
+    p = sub.add_parser("ecu", help="a command for the emulated ECU on the BA1 board",
+                       description="Commands: see 'Emulated ECU' in generator_CAN/USAGE.md of the "
+                       "BusAnalizer repository. Put < and > in quotes.")
+    p.add_argument("words", nargs="+", metavar="command", help="such as: status, or fault 0 missing")
+    p.add_argument("--port", help="serial port of BA1 (default: BA1_PORT, or find it)")
+    p.add_argument("--json", action="store_true", help="output for programs")
     return ap
 
 
@@ -141,6 +149,17 @@ def _run(a: argparse.Namespace) -> int:
                 print("  ".join(x for x in (d.serial, names, sends) if x))
         if not found:
             raise Ba2Error("no BA2 found")
+        return 0
+
+    if a.command == "ecu":
+        console = Console(a.port)
+        try:
+            lines = console.command(" ".join(["ecu", *a.words]))
+        finally:
+            console.close()
+        for line in lines:
+            if line.startswith("ECU"):
+                print(json.dumps({"reply": line}) if a.json else line)
         return 0
 
     options = {"serial": a.serial, "interface": a.interface, "wait": a.wait}
