@@ -76,7 +76,8 @@ Rev B #1 on Windows 11, 2026-12-26:
 | Its message every 10 ms, 60 s | 9.80 to 10.21 ms, one message per second about 0.2 ms late (cause not known) |
 | 2 minutes of silence | Next frames have the right time |
 
-Not tested on the board: the restart of the counter after 72 minutes.
+The restart of the counter after 72 minutes doesn't show in the times (77 minutes on Windows, 2026-12-26).
+J4 and J5 differed by 1.2 µs at most in that run.
 
 Tests without the board: `tests/can_tx/run.sh`, `tests/can_buffers/run.sh` and
 `python/tests`.
