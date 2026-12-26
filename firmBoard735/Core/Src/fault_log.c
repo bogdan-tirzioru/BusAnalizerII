@@ -378,12 +378,15 @@ static void Wait(uint32_t milliseconds, bool forever)
   uint32_t start = DWT->CYCCNT;
   uint32_t elapsed = 0U;
 
-  CoreDebug->DEMCR |= CoreDebug_DEMCR_TRCENA_Msk;
-  DWT->CTRL |= DWT_CTRL_CYCCNTENA_Msk;
   Health_StoppedStart();
   while (forever || (elapsed < milliseconds))
   {
-    bool millisecond = (DWT->CYCCNT - start) >= (SystemCoreClock / 1000U);
+    bool millisecond;
+
+    /* Each time, because a debugger switches the counter off when it leaves. */
+    CoreDebug->DEMCR |= CoreDebug_DEMCR_TRCENA_Msk;
+    DWT->CTRL |= DWT_CTRL_CYCCNTENA_Msk;
+    millisecond = (DWT->CYCCNT - start) >= (SystemCoreClock / 1000U);
 
     if (millisecond)
     {
