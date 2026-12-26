@@ -95,7 +95,7 @@ def test_errors(board):
     log = ba2.errors()
     assert [e.number for e in log] == [n for n in range(1, 31) if n != 6]
     assert str(log[0]) == ("#1 time not set, start 2 + 1.500 s: BA2: was reset "
-                           "(watchdog: the program hung at: USB), reported")
+                           "(program hung: in USB), reported")
     assert "J4: frames lost (30, HyperRAM buffer), 3 times" in str(log[-1])
 
 

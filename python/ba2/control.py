@@ -220,7 +220,7 @@ class Status:
 def _detail(reason: int, detail: int) -> str:
     kind = _name(RESETS, reason)
     if kind == "program hung":
-        return f"the program hung at: {_name(STAGES, detail)}"
+        return f"in {_name(STAGES, detail)}"
     if kind in ("fatal error", "crash"):
         return f"at 0x{detail:08X}"
     if kind == "supervision":
@@ -265,7 +265,7 @@ class LogEntry:
             "was reset": lambda: ": ".join(x for x in (_name(RESETS, a), _detail(a, b)) if x),
             "fatal error": lambda: f"at 0x{a:08X}",
             "crash": lambda: f"at 0x{a:08X}, CFSR 0x{b:08X}",
-            "main program hangs": lambda: f"at: {_name(STAGES, a)}",
+            "main program hangs": lambda: f"in {_name(STAGES, a)}",
             "frames lost": lambda: f"{a}, {_name(where, b)}",
             "bus-off": lambda: f"no. {a} since the channel was opened",
             "frame not sent for 1 s": lambda: f"{a} waiting",
