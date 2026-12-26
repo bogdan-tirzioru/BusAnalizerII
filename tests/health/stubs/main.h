@@ -11,6 +11,11 @@
 #define SET_BIT(r, b) ((r) |= (b))
 #define MODIFY_REG(r, clear, set) ((r) = ((r) & ~(clear)) | (set))
 #define __DSB() ((void)0)
+#define __NVIC_PRIO_BITS 4U
+static inline uint32_t __get_BASEPRI(void) { return 0U; }
+static inline void __set_BASEPRI(uint32_t priority) { (void)priority; }
+static inline void __set_BASEPRI_MAX(uint32_t priority) { (void)priority; }
+static inline void __ISB(void) {}
 static inline uint32_t __get_PRIMASK(void) { return 0U; }
 static inline void __disable_irq(void) {}
 static inline void __enable_irq(void) {}

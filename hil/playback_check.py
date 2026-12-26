@@ -19,14 +19,13 @@ import argparse
 import itertools
 import os
 import random
+import statistics
 import sys
 import tempfile
 import time
 
 BUSES = ((1_000_000, None), (1_000_000, 2_000_000), (500_000, None), (1_000_000, 5_000_000))
 CHANNELS = ("J4", "J5")
-# The bus starts a frame with the next bit, and BA2's clock counts microseconds.
-EXACT_US = 3
 RAM = 51_600
 
 
@@ -79,7 +78,7 @@ def play(ba2, bus, seconds, full, seed, folder):
     plan = make(ba2, bus, seconds * (1.5 if full else 1), full, seed)
     path = os.path.join(folder, "playback.blf")
     write(path, plan)
-    problems = []
+    problems, notes = [], []
     settings = {"bitrate": bus[0], "data_bitrate": bus[1]}
     with ba2.open("J4", **settings) as j4, ba2.open("J5", **settings) as j5:
         open_ = {"J4": j4, "J5": j5}
@@ -101,7 +100,9 @@ def play(ba2, bus, seconds, full, seed, folder):
                for name, c in open_.items()}
         errors = sum(c.bus_errors for c in open_.values())
 
-    worst, shift = 0.0, None
+    # The bus starts a frame with the next bit, and BA2's clock counts microseconds.
+    exact = 2 + round(1e6 / bus[0])
+    times = []
     want = {name: [(s, f) for s, c, f in plan if c == name] for name in CHANNELS}
     for name, other in (("J4", "J5"), ("J5", "J4")):
         mine = [f for f in got[other] if f.id & 1 == CHANNELS.index(name) and f.id != 0x101]
@@ -113,17 +114,27 @@ def play(ba2, bus, seconds, full, seed, folder):
                 break
             if not f.timestamp or not open_[other].exact_times or full:
                 continue
-            if shift is None:
-                shift = f.timestamp * 1e6 - start
-            worst = max(worst, abs(f.timestamp * 1e6 - start - shift))
+            times.append((start, name, f.timestamp * 1e6 - start))
     if own and [f for f in got["J4"] if f.id == 0x101] != own:
         problems.append("frames of the program are missing or in the wrong order")
+    worst = 0.0
+    if times:
+        middle = statistics.median(t for *_, t in times)
+        late = [(start, name, t - middle) for start, name, t in times if abs(t - middle) > exact]
+        worst = max(abs(t - middle) for *_, t in times)
+        lines = [f"{name}: the frame at {start} us came {t:+.1f} us off" for start, name, t in
+                 sorted(late)[:5]]
+        # A frame with a bus error is repeated, and the ones behind it wait (HW-019).
+        if late and len(late) <= 3 * errors:
+            notes += [f"{x}, there were {errors} bus errors" for x in lines]
+        elif late:
+            problems += [f"{len(late)} frames not within {exact} us", *lines]
     if not full:
-        if open_["J4"].exact_times and worst > EXACT_US:
-            problems.append(f"received up to {worst:.1f} us away from the wanted time")
         for name, c in result.channels.items():
-            if c.min_us < 0 or c.max_us > EXACT_US:
+            if c.min_us < 0 or (c.max_us > exact and not errors):
                 problems.append(f"{name}: started {c.min_us} to {c.max_us} us late")
+            if c.request_max_us > 1:
+                problems.append(f"{name}: BA2 requested a frame {c.request_max_us} us late")
     if full and len(plan) > RAM and not result.least_in_ram:
         problems.append("BA2's RAM ran empty")
     about = (f"{len(plan)} frames in {plan[-1][0] / 1e6:.2f} s, read and loaded in {load:.2f} s, "
@@ -131,8 +142,8 @@ def play(ba2, bus, seconds, full, seed, folder):
     if not full:
         about += f", received within {worst:.1f} us"
     if errors:                      # the controller repeated the frames
-        about += f"\nnote: {errors} bus errors"
-    return problems, f"{about}\n{result}"
+        notes.append(f"{errors} bus errors")
+    return problems, "\n".join([about, str(result), *(f"note: {n}" for n in notes)])
 
 
 def main():

@@ -737,24 +737,13 @@ bool CAN_Play_TakeHeld(void)
   return free;
 }
 
-/* Everything that a playback at the exact microsecond must not wait for. */
-static void SetPriorities(void)
-{
-  HAL_NVIC_SetPriority(TIM3_IRQn, 0U, 0U);
-  HAL_NVIC_SetPriority(OTG_HS_IRQn, 1U, 0U);
-  HAL_NVIC_SetPriority(DMA1_Stream0_IRQn, 1U, 0U);
-  HAL_NVIC_SetPriority(PVD_AVD_IRQn, 1U, 0U);
-#if BA2_ENABLE_SD
-  HAL_NVIC_SetPriority(SDMMC1_IRQn, 1U, 0U);
-#endif
-}
-
 static void ApplyPrepare(void)
 {
   uint32_t primask = __get_PRIMASK();
   bool sd_busy = CAN_Buffers_SdActive();
 
-  SetPriorities();
+  /* Above all others, also above those that hold an IrqLock(). */
+  HAL_NVIC_SetPriority(TIM3_IRQn, 0U, 0U);
   __disable_irq();
   request.prepare = false;
   play.config = request.config;

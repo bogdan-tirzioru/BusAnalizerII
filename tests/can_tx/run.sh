@@ -9,7 +9,7 @@ trap 'rm -rf "$out"' EXIT
 for f in can_play can_tx can_sniffer can_capture_buffer can_buffers gs_usb_app; do
   cp "$fw/Core/Src/$f.c" "$fw/Core/Inc/$f.h" "$out"
 done
-cp "$fw"/Core/Inc/{hyperram_dma,sd_logger,console,health,fault_log,cpu_load,ba2_clock}.h "$out"
+cp "$fw"/Core/Inc/{hyperram_dma,sd_logger,console,health,fault_log,cpu_load,ba2_clock,irq_lock}.h "$out"
 cp "$fw"/USB_DEVICE/App/{usbd_gs_usb.c,usbd_gs_usb.h,usbd_gs_winusb.h,gs_usb_stats.h} "$out"
 cp "$here/stubs/main.h" "$here"/test_can_tx.cpp "$here"/test_play.h "$out"
 sed -i '/UART_HandleTypeDef/d' "$out/console.h"

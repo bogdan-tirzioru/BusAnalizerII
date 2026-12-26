@@ -35,6 +35,10 @@ extern uint32_t sim_primask;
 #define __DMB() ((void)0)
 #define __DSB() ((void)0)
 #define __ISB() ((void)0)
+#define __NVIC_PRIO_BITS 4U
+static inline uint32_t __get_BASEPRI(void) { return 0U; }
+static inline void __set_BASEPRI(uint32_t priority) { (void)priority; }
+static inline void __set_BASEPRI_MAX(uint32_t priority) { (void)priority; }
 static inline uint32_t __get_PRIMASK(void) { return sim_primask; }
 static inline void __disable_irq(void) { sim_primask = 1U; }
 static inline void __enable_irq(void) { sim_primask = 0U; }

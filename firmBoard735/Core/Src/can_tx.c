@@ -1,5 +1,7 @@
 #include "can_tx.h"
 
+#include "irq_lock.h"
+
 #if BA2_CAN_TX
 
 #include "can_buffers.h"
@@ -618,14 +620,10 @@ void CAN_Tx_ReleaseEcho(const CAN_TxEcho *echo)
 /* Also called from the USB interrupt. */
 void CAN_Tx_CountRejected(uint8_t channel)
 {
-  uint32_t primask = __get_PRIMASK();
+  uint32_t before = IrqLock();
 
-  __disable_irq();
   GetChannel(channel)->rejected++;
-  if (primask == 0U)
-  {
-    __enable_irq();
-  }
+  IrqUnlock(before);
 }
 
 void CAN_Tx_GetStats(uint8_t channel, CAN_TxStats *stats)

@@ -8,6 +8,7 @@
  */
 #include "usbd_gs_usb.h"
 
+#include "irq_lock.h"
 #include "ba2_clock.h"
 #include "can_buffers.h"
 #include "can_play.h"
@@ -786,7 +787,7 @@ uint8_t USBD_GS_USB_Transmit(USBD_HandleTypeDef *pdev,
                              uint32_t length)
 {
   USBD_StatusTypeDef status;
-  uint32_t primask;
+  uint32_t before;
   uint8_t start_now = 0U;
 
   if ((pdev == NULL) || (buffer == NULL) ||
@@ -797,8 +798,7 @@ uint8_t USBD_GS_USB_Transmit(USBD_HandleTypeDef *pdev,
   {
     return (uint8_t)USBD_FAIL;
   }
-  primask = __get_PRIMASK();
-  __disable_irq();
+  before = IrqLock();
 
   if (gs_handle.tx_busy == 0U)
   {
@@ -815,17 +815,11 @@ uint8_t USBD_GS_USB_Transmit(USBD_HandleTypeDef *pdev,
   }
   else
   {
-    if (primask == 0U)
-    {
-      __enable_irq();
-    }
+    IrqUnlock(before);
     return (uint8_t)USBD_BUSY;
   }
 
-  if (primask == 0U)
-  {
-    __enable_irq();
-  }
+  IrqUnlock(before);
 
   if (start_now == 0U)
   {
@@ -835,13 +829,9 @@ uint8_t USBD_GS_USB_Transmit(USBD_HandleTypeDef *pdev,
   status = USBD_LL_Transmit(pdev, GS_USB_IN_EP, buffer, length);
   if (status != USBD_OK)
   {
-    primask = __get_PRIMASK();
-    __disable_irq();
+    before = IrqLock();
     gs_handle.tx_busy = 0U;
-    if (primask == 0U)
-    {
-      __enable_irq();
-    }
+    IrqUnlock(before);
   }
   else
   {
@@ -866,14 +856,13 @@ uint8_t USBD_GS_USB_SendRecords(USBD_HandleTypeDef *pdev,
 #if BA2_CAN_TX
 void USBD_GS_USB_RetryOut(USBD_HandleTypeDef *pdev)
 {
-  uint32_t primask;
+  uint32_t before;
 
   if (gs_handle.held_length == 0U)
   {
     return;
   }
-  primask = __get_PRIMASK();
-  __disable_irq();
+  before = IrqLock();
   if ((gs_handle.held_length != 0U) &&
       GS_USB_App_FrameReceived(gs_rx_buffer, gs_handle.held_length))
   {
@@ -881,29 +870,22 @@ void USBD_GS_USB_RetryOut(USBD_HandleTypeDef *pdev)
     (void)USBD_LL_PrepareReceive(pdev, GS_USB_OUT_EP,
                                  gs_rx_buffer, sizeof(gs_rx_buffer));
   }
-  if (primask == 0U)
-  {
-    __enable_irq();
-  }
+  IrqUnlock(before);
 }
 #endif
 
 #if BA2_CAN_PLAYBACK
 void USBD_GS_USB_PlayRoom(USBD_HandleTypeDef *pdev)
 {
-  uint32_t primask = __get_PRIMASK();
+  uint32_t before = IrqLock();
 
-  __disable_irq();
   if ((pdev->dev_state == USBD_STATE_CONFIGURED) &&
       (pdev->pClassData == &gs_handle) && CAN_Play_TakeHeld())
   {
     (void)USBD_LL_PrepareReceive(pdev, GS_USB_PLAY_EP,
                                  play_buffer, sizeof(play_buffer));
   }
-  if (primask == 0U)
-  {
-    __enable_irq();
-  }
+  IrqUnlock(before);
 }
 #endif
 

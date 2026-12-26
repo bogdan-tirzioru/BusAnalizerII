@@ -136,7 +136,7 @@ static void TestPlayExact(void)
   CHECK(s.channels[0].min_us >= 0 && s.channels[0].over_10us == 0U);
   CHECK(s.channels[0].sent == n[0] && s.channels[1].sent == n[1]);
   CheckStream(0, 0); CheckStream(1, 0);     /* the PC sees them as received */
-  CHECK(sim_priority[TIM3_IRQn] < sim_priority[OTG_HS_IRQn]);
+  CHECK(sim_priority[TIM3_IRQn] == 0U);    /* nothing in BA2 delays it */
   Down(0); Down(1); Run(2);
   printf("playback: 6000 frames at their microsecond, also after a pause\n");
 }

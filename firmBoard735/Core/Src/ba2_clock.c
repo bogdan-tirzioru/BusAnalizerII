@@ -1,5 +1,6 @@
 #include "ba2_clock.h"
 
+#include "irq_lock.h"
 #include "can_sniffer.h"
 #include "fault_log.h"
 #include "main.h"
@@ -126,9 +127,8 @@ void Clock_Init(void)
 
 void Clock_Set(const Clock_Setting *setting)
 {
-  uint32_t primask = __get_PRIMASK();
+  uint32_t before = IrqLock();
 
-  __disable_irq();
   offset_us = setting->utc_us - NOW_US();
   zone_min = setting->zone_min;
   is_set = true;
@@ -145,10 +145,7 @@ void Clock_Set(const Clock_Setting *setting)
     FaultLog_SaveClock(&kept);
   }
 #endif
-  if (primask == 0U)
-  {
-    __enable_irq();
-  }
+  IrqUnlock(before);
 }
 
 bool Clock_IsSet(void)
@@ -158,15 +155,11 @@ bool Clock_IsSet(void)
 
 uint64_t Clock_UtcUs(void)
 {
-  uint32_t primask = __get_PRIMASK();
+  uint32_t before = IrqLock();
   uint64_t utc;
 
-  __disable_irq();
   utc = is_set ? (NOW_US() + offset_us) : 0U;
-  if (primask == 0U)
-  {
-    __enable_irq();
-  }
+  IrqUnlock(before);
   return utc;
 }
 
