@@ -13,7 +13,7 @@ from dataclasses import asdict, dataclass
 
 from .channel import Channel
 from .control import Board
-from .errors import Ba2Error
+from .errors import Ba2Error, PlaybackEnded
 from .recording import CHANNELS, Recording
 
 MAGIC = b"BA2P"
@@ -310,15 +310,15 @@ class Playback:
                 (self._status.state in (IDLE, ENDED) or self._status.id != self._id), timeout)
 
     def wait(self, timeout: float | None = None) -> PlaybackResult:
-        """Until the last frame is sent. Raises Ba2Error when the playback ended early,
+        """Until the last frame is sent. Raises PlaybackEnded when it ended early,
         except after stop()."""
         if timeout is None:
             timeout = self.recording.seconds + 30
         s = self._wait(ENDED, timeout, f"the playback is not over after {timeout:g} s")
         result = self._result(s)
         if s.reason != DONE and not (s.reason == COMMAND and self._stopped_here):
-            raise Ba2Error(f"the playback ended after {result.sent} of {result.frames} frames: "
-                           f"{s.text()}{self._where(s)}")
+            raise PlaybackEnded(f"the playback ended after {result.sent} of {result.frames} frames: "
+                                f"{s.text()}{self._where(s)}")
         return result
 
     def close(self) -> None:

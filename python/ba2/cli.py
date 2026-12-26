@@ -34,7 +34,7 @@ from .check import BIT_RATES, check
 from .database import Database
 from .devices import INTERFACES, devices, open
 from .ecu import Console
-from .errors import Ba2Error, FramesLost, NotAcknowledged, NotReceived
+from .errors import Ba2Error, FramesLost, NotAcknowledged, NotReceived, PlaybackEnded
 from .frame import Frame
 from .playback import Playback
 from .recording import STAMPS, Recording
@@ -376,7 +376,7 @@ def main(argv: list[str] | None = None) -> int:
     a = _parser().parse_args(argv)
     try:
         return _run(a)
-    except (NotReceived, NotAcknowledged, FramesLost) as e:
+    except (NotReceived, NotAcknowledged, FramesLost, PlaybackEnded) as e:
         error, code = e, 1
     except (Ba2Error, can.CanError, ValueError) as e:
         error, code = e, 2

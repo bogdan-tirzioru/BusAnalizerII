@@ -13,12 +13,12 @@ from .control import LogEntry, Status, Version, errors, restart, status, version
 from .database import Database
 from .devices import Device, devices, open
 from .ecu import EmulatedEcu
-from .errors import Ba2Error, FramesLost, NotAcknowledged, NotReceived
+from .errors import Ba2Error, FramesLost, NotAcknowledged, NotReceived, PlaybackEnded
 from .frame import Frame
 from .playback import Playback, PlaybackResult
 from .recording import Recording
 
 __all__ = ["Ba2Error", "Channel", "Database", "Device", "EmulatedEcu", "Frame",
-           "FramesLost", "LogEntry", "NotAcknowledged", "NotReceived", "Playback",
+           "FramesLost", "LogEntry", "NotAcknowledged", "NotReceived", "Playback", "PlaybackEnded",
            "PlaybackResult", "Recording", "Status", "Version",
            "devices", "errors", "open", "restart", "status", "version"]

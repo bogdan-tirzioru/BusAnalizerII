@@ -159,7 +159,7 @@ def main():
                 name = f"{text(bus)} {'full bus' if full else 'timing'}"
                 try:
                     problems, about = play(ba2, bus, a.seconds, full, 1, a.out or folder)
-                except (ba2.NotAcknowledged, ba2.FramesLost) as e:
+                except (ba2.NotAcknowledged, ba2.FramesLost, ba2.PlaybackEnded) as e:
                     problems, about = [str(e)], ""
                 except ba2.Ba2Error as e:
                     print(f"FAIL {name}: {e}", flush=True)

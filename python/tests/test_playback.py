@@ -325,7 +325,7 @@ def test_command(board, drive, capsys):
     assert main(["play", str(drive), "--map", "2=J4", "-d", f"J4={DBC}", "--show"]) == 0
     assert "1 frames in 0.000 s (J4: 1)" in capsys.readouterr().out
     board.end = 5, 0
-    assert main(["play", str(drive), *ARGS]) == 2
+    assert main(["play", str(drive), *ARGS]) == 1
     assert "bus-off" in capsys.readouterr().out
     assert main(["play", str(drive), "--map", "J4", *ARGS]) == 2
     assert main(["play-stop"]) == 0
