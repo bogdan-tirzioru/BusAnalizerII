@@ -123,17 +123,16 @@ void CAN_Tx_TakeEvents(uint8_t channel)
 #endif
 }
 
-/* From the main loop: not while the interrupt does the same. */
+/* From the main loop: not while the interrupt of the playback does the same. No
+ * other interrupt may come in between, the playback would wait for it. */
 static uint32_t CollectEvents(uint8_t channel)
 {
   TxChannel *ch = GetChannel(channel);
 
 #if BA2_CAN_PLAYBACK
-  NVIC_DisableIRQ(TIM3_IRQn);
-  __DSB();
-  __ISB();
+  __disable_irq();
   CAN_Tx_TakeEvents(channel);
-  NVIC_EnableIRQ(TIM3_IRQn);
+  __enable_irq();
 #else
   CAN_Tx_TakeEvents(channel);
 #endif

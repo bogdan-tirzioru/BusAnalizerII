@@ -124,8 +124,9 @@ def play(ba2, bus, seconds, full, seed, folder):
         worst = max(abs(t - middle) for *_, t in times)
         lines = [f"{name}: the frame at {start} us came {t:+.1f} us off" for start, name, t in
                  sorted(late)[:5]]
-        # A frame with a bus error is repeated, and the ones behind it wait (HW-019).
-        if late and len(late) <= 3 * errors:
+        # The first frame after silence can have a bus error on J4 (HW-019). It is repeated,
+        # and the ones behind it wait. Nothing else is excused.
+        if errors and late and max(start for start, *_ in late) < 1000:
             notes += [f"{x}, there were {errors} bus errors" for x in lines]
         elif late:
             problems += [f"{len(late)} frames not within {exact} us", *lines]

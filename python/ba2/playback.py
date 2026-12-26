@@ -258,6 +258,12 @@ class Playback:
             return f" (frame {s.detail + 1} of the recording)"
         return ""
 
+    def _loaded(self, s: _Status) -> str:
+        """How the refill went, when it was needed."""
+        if s.least == 0xFFFFFFFF:
+            return ""
+        return f" ({s.accepted} frames were loaded, at least {s.least} were in BA2's RAM)"
+
     def start(self) -> None:
         """BA2 starts the first frame less than 0.1 ms after it has got this command."""
         begin = time.perf_counter()
@@ -318,7 +324,7 @@ class Playback:
         result = self._result(s)
         if s.reason != DONE and not (s.reason == COMMAND and self._stopped_here):
             raise PlaybackEnded(f"the playback ended after {result.sent} of {result.frames} frames: "
-                                f"{s.text()}{self._where(s)}")
+                                f"{s.text()}{self._where(s)}{self._loaded(s)}")
         return result
 
     def close(self) -> None:

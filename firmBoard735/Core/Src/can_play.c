@@ -127,17 +127,17 @@ static uint32_t InController(const PlayChannel *ch)
   return ch->released - ch->evented;
 }
 
-/* Keeps the interrupt of the playback out. */
+/* From the main loop, for a few microseconds: keeps the interrupt of the
+ * playback out. All interrupts, because one that came in between, such as USB,
+ * would make the playback wait for its end too. */
 static void Lock(void)
 {
-  NVIC_DisableIRQ(TIM3_IRQn);
-  __DSB();
-  __ISB();
+  __disable_irq();
 }
 
 static void Unlock(void)
 {
-  NVIC_EnableIRQ(TIM3_IRQn);
+  __enable_irq();
 }
 
 /* The first reason counts. Any context. */
@@ -795,6 +795,29 @@ static void CheckReady(void)
   }
 }
 
+/* Where everything was when a frame came too late. */
+static void PrintDetails(const PlayChannel *late, uint64_t now)
+{
+  Console_Printf("PLAY late J%u: %lu us, frame time %lu us, blocks in %lu out "
+                 "%lu free %lu, accepted %lu\r\n", 4U + PcNumber(late),
+                 (unsigned long)(now - play.start_us -
+                                 Record(late, late->acked)->time_us),
+                 (unsigned long)Record(late, late->acked)->time_us,
+                 (unsigned long)play.copied_in, (unsigned long)play.copied_out,
+                 (unsigned long)play.freed, (unsigned long)play.accepted);
+  for (uint32_t i = 0U; i < CAN_SNIFFER_CHANNEL_COUNT; i++)
+  {
+    const PlayChannel *ch = &channels[i];
+
+    Console_Printf("PLAY J%u: head %lu released %lu evented %lu acked %lu "
+                   "preloaded %lu, last sent %lu us ago\r\n",
+                   4U + PcNumber(ch), (unsigned long)ch->head,
+                   (unsigned long)ch->released, (unsigned long)ch->evented,
+                   (unsigned long)ch->acked, (unsigned long)ch->preloaded,
+                   (unsigned long)(now - ch->last_sent_us));
+  }
+}
+
 static void CheckPlaying(void)
 {
   uint64_t now = CAN_Sniffer_GetTimeUs();
@@ -832,9 +855,15 @@ static void CheckPlaying(void)
 
       if (now > (due + play.config.max_late_us))
       {
-        /* Did any other frame get out while this one was waiting? */
-        End((ch->last_sent_us > due) ? CAN_PLAY_LATE : CAN_PLAY_NOT_SENT,
-            PcNumber(ch), ch->stats.sent);
+        uint8_t tec = 0U;
+        uint8_t rec = 0U;
+
+        /* Without an acknowledge the error counter goes up to error passive.
+         * A frame that only waits for others on the bus leaves it alone. */
+        (void)CAN_Sniffer_GetBusState(Number(ch), &tec, &rec);
+        PrintDetails(ch, now);
+        End(((ch->last_sent_us <= due) && (tec >= 128U)) ? CAN_PLAY_NOT_SENT :
+                CAN_PLAY_LATE, PcNumber(ch), ch->stats.sent);
       }
     }
   }
