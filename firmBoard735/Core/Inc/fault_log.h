@@ -67,6 +67,7 @@ typedef enum
   FAULT_TEMPERATURE,      /* arg0 = degrees C                                 */
   FAULT_TOO_HOT,          /* arg0 = degrees C                                 */
   FAULT_START_TEST,       /* a self-test at the start failed                  */
+  FAULT_PLAYBACK,         /* ended early, arg0 = CAN_PlayReason, arg1 = detail */
   FAULTS
 } FaultLog_Fault;
 

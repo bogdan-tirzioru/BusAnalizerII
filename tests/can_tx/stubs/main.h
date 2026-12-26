@@ -19,6 +19,8 @@ extern "C++" {
 #define BA2_CAN_HOST_CONTROLLED 1
 #define BA2_CAN_TX TEST_CAN_TX
 #define BA2_HYPERRAM_BUFFERS TEST_HYPERRAM
+#define BA2_CAN_PLAYBACK (TEST_CAN_TX && TEST_HYPERRAM)
+#define BA2_ENABLE_SD 0
 #define BA2_HYPERRAM_SIZE_BYTES (16U * 1024U * 1024U)
 #define BA2_TRIGGER_AT_BOOT 1
 #define BA2_TEST_USB_STALL_MS 0
@@ -31,6 +33,8 @@ extern "C++" {
 void Sim_Tick(void);
 extern uint32_t sim_primask;
 #define __DMB() ((void)0)
+#define __DSB() ((void)0)
+#define __ISB() ((void)0)
 static inline uint32_t __get_PRIMASK(void) { return sim_primask; }
 static inline void __disable_irq(void) { sim_primask = 1U; }
 static inline void __enable_irq(void) { sim_primask = 0U; }
@@ -51,11 +55,22 @@ extern Plain sim_core;
 #define CoreDebug_DEMCR_TRCENA_Msk 1U
 #define DWT_CTRL_CYCCNTENA_Msk 1U
 struct TimerCount { operator uint32_t() const; };
-struct Timer { uint32_t CR1, PSC, ARR, EGR; TimerCount CNT; };
+struct TimerStatus { uint32_t v; void operator=(uint32_t w) { v &= w; } };
+struct Timer { uint32_t CR1, PSC, ARR, EGR, DIER, CCR1; TimerStatus SR; TimerCount CNT; };
 extern Timer sim_tim3;
 #define TIM3 (&sim_tim3)
 #define TIM_EGR_UG 1U
 #define TIM_CR1_CEN 1U
+#define TIM_SR_CC1IF 2U
+#define TIM_DIER_CC1IE 2U
+enum IRQn_Type { TIM3_IRQn, OTG_HS_IRQn, DMA1_Stream0_IRQn, PVD_AVD_IRQn, SIM_IRQS };
+extern uint32_t sim_priority[SIM_IRQS];
+extern bool sim_tim3_on, sim_tim3_pending;
+static inline void HAL_NVIC_SetPriority(IRQn_Type i, uint32_t p, uint32_t) { sim_priority[i] = p; }
+static inline void NVIC_DisableIRQ(IRQn_Type) { sim_tim3_on = false; }
+static inline void NVIC_EnableIRQ(IRQn_Type) { sim_tim3_on = true; }
+static inline void NVIC_SetPendingIRQ(IRQn_Type) { sim_tim3_pending = true; }
+void TIM3_IRQHandler(void);
 
 void SimFdcanReset(void);
 #define __HAL_RCC_FDCAN_FORCE_RESET() SimFdcanReset()
@@ -75,13 +90,17 @@ struct Reg
   operator uint32_t() const;
   void operator=(uint32_t v);
 };
-struct FDCAN_GlobalTypeDef { Reg RXF0S, RXF0A, TXEFS, TXBCR, TXBRP, CCCR, IR, PSR, ECR; };
+struct FDCAN_GlobalTypeDef { Reg RXF0S, RXF0A, TXEFS, TXBCR, TXBRP, CCCR, IR, PSR, ECR, TXEFA, TXFQS, TXBAR; };
 #define FDCAN_RXF0S_F0FL 0x7FU
 #define FDCAN_RXF0S_F0GI 0x3F00U
 #define FDCAN_RXF0S_F0GI_Pos 8U
 #define FDCAN_RXF0S_RF0L (1U << 25)
 #define FDCAN_TXEFS_EFFL 0x3FU
 #define FDCAN_TXEFS_EFFL_Pos 0U
+#define FDCAN_TXEFS_EFGI 0x1F00U
+#define FDCAN_TXEFS_EFGI_Pos 8U
+#define FDCAN_TXFQS_TFQPI 0x1F0000U
+#define FDCAN_TXFQS_TFQPI_Pos 16U
 #define FDCAN_CCCR_INIT 1U
 #define FDCAN_IR_RF0L (1U << 3)
 #define FDCAN_IR_EP (1U << 23)
@@ -132,14 +151,13 @@ struct FDCAN_HandleTypeDef
 {
   FDCAN_GlobalTypeDef *Instance;
   FDCAN_InitTypeDef Init;
-  struct { uint32_t RxFIFO0SA; } msgRam;
+  struct { uint32_t RxFIFO0SA, TxEventFIFOSA, TxFIFOQSA; } msgRam;
 };
 struct FDCAN_TxHeaderTypeDef
 {
   uint32_t Identifier, IdType, TxFrameType, DataLength, ErrorStateIndicator,
       BitRateSwitch, FDFormat, TxEventFifoControl, MessageMarker;
 };
-struct FDCAN_TxEventFifoTypeDef { uint32_t TxTimestamp; };
 HAL_StatusTypeDef HAL_FDCAN_Init(FDCAN_HandleTypeDef *);
 HAL_StatusTypeDef HAL_FDCAN_DeInit(FDCAN_HandleTypeDef *);
 HAL_StatusTypeDef HAL_FDCAN_Start(FDCAN_HandleTypeDef *);
@@ -149,7 +167,6 @@ HAL_StatusTypeDef HAL_FDCAN_EnableTxDelayCompensation(FDCAN_HandleTypeDef *);
 HAL_StatusTypeDef HAL_FDCAN_DisableTxDelayCompensation(FDCAN_HandleTypeDef *);
 HAL_StatusTypeDef HAL_FDCAN_AddMessageToTxFifoQ(FDCAN_HandleTypeDef *,
                                                 const FDCAN_TxHeaderTypeDef *, const uint8_t *);
-HAL_StatusTypeDef HAL_FDCAN_GetTxEvent(FDCAN_HandleTypeDef *, FDCAN_TxEventFifoTypeDef *);
 static inline HAL_StatusTypeDef HAL_FDCAN_ConfigGlobalFilter(FDCAN_HandleTypeDef *, int, int,
                                                              int, int) { return HAL_OK; }
 static inline HAL_StatusTypeDef HAL_FDCAN_ConfigTimestampCounter(FDCAN_HandleTypeDef *, int)
@@ -219,7 +236,8 @@ static inline int USBD_LL_CloseEP(USBD_HandleTypeDef *, uint8_t) { return 0; }
 static inline int USBD_LL_FlushEP(USBD_HandleTypeDef *, uint8_t) { return 0; }
 int USBD_CtlSendData(USBD_HandleTypeDef *, uint8_t *, uint32_t);
 static inline int USBD_CtlSendStatus(USBD_HandleTypeDef *) { return 0; }
-static inline void USBD_CtlError(USBD_HandleTypeDef *, USBD_SetupReqTypedef *) {}
+extern bool sim_stalled;
+static inline void USBD_CtlError(USBD_HandleTypeDef *, USBD_SetupReqTypedef *) { sim_stalled = true; }
 USBD_StatusTypeDef USBD_CtlPrepareRx(USBD_HandleTypeDef *, uint8_t *, uint32_t);
 }
 #endif

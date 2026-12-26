@@ -4,6 +4,7 @@
 
 #if BA2_HYPERRAM_BUFFERS
 
+#include "can_play.h"
 #include "can_sniffer.h"
 #include "console.h"
 #include "gs_usb_app.h"
@@ -65,6 +66,8 @@ typedef enum
   OP_READ,
   OP_CHECK_IN,        /* memory test: write, */
   OP_CHECK_OUT,       /* read back           */
+  OP_PLAY_IN,
+  OP_PLAY_OUT,
   OP_COUNT,
   OP_TEST
 } OpType;
@@ -178,11 +181,11 @@ static uint32_t test_buffer[TEST_WORDS] DTCM_SCRATCH;
 /* Runs for every record that goes through the HyperRAM, so it is optimised in
  * the debug build too. Goes on from the sum of the records before. */
 __attribute__((optimize("O2")))
-static uint32_t Sum(uint32_t sum, const void *records, uint32_t count)
+static uint32_t Sum(uint32_t sum, const void *data, uint32_t bytes)
 {
-  const uint32_t *word = (const uint32_t *)records;
+  const uint32_t *word = (const uint32_t *)data;
 
-  for (uint32_t n = count * (RECORD_BYTES / 4U); n != 0U; n--)
+  for (uint32_t n = bytes / 4U; n != 0U; n--)
   {
     sum = ((sum << 1) | (sum >> 31)) + *word++;
   }
@@ -507,7 +510,7 @@ static bool StartFromQueue(OpType type, CAN_CaptureReader reader,
     op.sum = Sum(((type == OP_TRIGGER_IN) &&
                   ((position % PIECE_RECORDS) != 0U)) ?
                      piece_sums[position / PIECE_RECORDS] : 0U,
-                 run, count);
+                 run, count * RECORD_BYTES);
   }
   if (!HyperRAM_DMA_Write(address, run, count * RECORD_BYTES))
   {
@@ -750,9 +753,9 @@ static void FinishCheckOut(void)
 
 /* False: the same read must be done again, because the fault may be in the
  * transfer and not in the memory. */
-static bool ReadIsFinal(const void *records, bool *good)
+static bool ReadIsFinal(const void *data, uint32_t bytes, bool *good)
 {
-  *good = Sum(0U, records, op.size) == op.sum;
+  *good = Sum(0U, data, bytes) == op.sum;
   if (!*good && !read_again)
   {
     read_again = true;
@@ -794,6 +797,58 @@ static void MarkDamaged(void)
   }
 }
 
+#if BA2_CAN_PLAYBACK
+static void *play_data;   /* of the last OP_PLAY_OUT */
+
+static bool StartPlayIn(void)
+{
+  uint32_t block;
+  const void *data;
+
+  if (!CAN_Play_CopyIn(&block, &data))
+  {
+    return false;
+  }
+  op.size = CAN_PLAY_BLOCK_RECORDS;
+  op.sum = Sum(0U, data, CAN_PLAY_BLOCK_BYTES);
+  op.type = OP_PLAY_IN;
+  if (!HyperRAM_DMA_Write(SD_BASE + (block * CAN_PLAY_BLOCK_BYTES), data,
+                          CAN_PLAY_BLOCK_BYTES))
+  {
+    op.type = OP_NONE;
+    return false;
+  }
+  return true;
+}
+
+static bool StartPlayOut(void)
+{
+  uint32_t block;
+
+  if (!CAN_Play_CopyOut(&block, &play_data, &op.sum))
+  {
+    return false;
+  }
+  op.size = CAN_PLAY_BLOCK_RECORDS;
+  op.type = OP_PLAY_OUT;
+  if (!HyperRAM_DMA_Read(SD_BASE + (block * CAN_PLAY_BLOCK_BYTES), play_data,
+                         CAN_PLAY_BLOCK_BYTES))
+  {
+    op.type = OP_NONE;
+    return false;
+  }
+  return true;
+}
+
+_Static_assert((CAN_BUFFERS_PLAY_BLOCKS * CAN_PLAY_BLOCK_BYTES) <=
+               CAN_BUFFERS_SD_BYTES, "playback fits into the SD part");
+#endif
+
+bool CAN_Buffers_PlayCopyRunning(void)
+{
+  return (op.type == OP_PLAY_IN) || (op.type == OP_PLAY_OUT);
+}
+
 static void Finish(void)
 {
   OpType type = op.type;
@@ -828,7 +883,7 @@ static void Finish(void)
       break;
 
     case OP_USB_OUT:
-      if (!ReadIsFinal(stage[usb.stage_fill], &good))
+      if (!ReadIsFinal(stage[usb.stage_fill], op.size * RECORD_BYTES, &good))
       {
         break;
       }
@@ -881,7 +936,7 @@ static void Finish(void)
       break;
 
     case OP_READ:
-      if (request.read && ReadIsFinal(read_buffer, &good))
+      if (request.read && ReadIsFinal(read_buffer, op.size * RECORD_BYTES, &good))
       {
         request.read = false;
         if (!good)
@@ -900,6 +955,19 @@ static void Finish(void)
     case OP_CHECK_OUT:
       FinishCheckOut();
       break;
+
+#if BA2_CAN_PLAYBACK
+    case OP_PLAY_IN:
+      CAN_Play_CopyInDone(op.sum);
+      break;
+
+    case OP_PLAY_OUT:
+      if (ReadIsFinal(play_data, CAN_PLAY_BLOCK_BYTES, &good))
+      {
+        CAN_Play_CopyOutDone(good);
+      }
+      break;
+#endif
 
     default:
       break;
@@ -943,6 +1011,10 @@ void CAN_Buffers_Service(void)
   Trigger_CheckDone(now);
   DropForStuckReaders();
 
+#if BA2_CAN_PLAYBACK
+  /* Played frames have a deadline, and never fill more than their stage. */
+  (void)StartPlayOut();
+#endif
   /* One copy at a time, the parts take turns. */
   for (uint32_t i = 0U; (i < OP_COUNT) && (op.type == OP_NONE); i++)
   {
@@ -957,6 +1029,9 @@ void CAN_Buffers_Service(void)
       case OP_READ:       (void)StartRead();          break;
       case OP_CHECK_IN:   (void)StartCheckIn(now);    break;
       case OP_CHECK_OUT:  (void)StartCheckOut();      break;
+#if BA2_CAN_PLAYBACK
+      case OP_PLAY_IN:    (void)StartPlayIn();        break;
+#endif
       default:            break;
     }
   }
@@ -1151,6 +1226,12 @@ bool CAN_Buffers_UsbEmpty(void)
 
 void CAN_Buffers_SdStart(void)
 {
+#if BA2_CAN_PLAYBACK
+  static const CAN_PlayConfig forget = { 1U, 0U, 0U, 0U };
+
+  /* What is loaded for a playback is overwritten now. */
+  (void)CAN_Play_Prepare(&forget);
+#endif
   FinishCopy();
   sd.write = 0U;
   sd.read = 0U;
@@ -1191,6 +1272,11 @@ bool CAN_Buffers_SdEmpty(void)
   return (sd.used == 0U) && !sd.chunk_ready && (op.type != OP_SD_IN) &&
          (op.type != OP_SD_OUT) &&
          (CAN_CaptureBuffer_GetLag(CAN_READER_SD) == 0U);
+}
+
+bool CAN_Buffers_SdActive(void)
+{
+  return sd.active;
 }
 
 /* ---- status ------------------------------------------------------------ */

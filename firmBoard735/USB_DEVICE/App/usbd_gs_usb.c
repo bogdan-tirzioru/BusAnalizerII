@@ -10,6 +10,7 @@
 
 #include "ba2_clock.h"
 #include "can_buffers.h"
+#include "can_play.h"
 #include "can_sniffer.h"
 #include "main.h"
 #include "gs_usb_app.h"
@@ -71,6 +72,11 @@ static uint8_t *USBD_GS_USB_GetDeviceQualifierDesc(uint16_t *length);
 
 static USBD_GS_USB_HandleTypeDef gs_handle;
 __ALIGN_BEGIN static uint8_t gs_rx_buffer[GS_USB_HS_MAX_PACKET_SIZE] __ALIGN_END;
+#if BA2_CAN_PLAYBACK
+__ALIGN_BEGIN static uint8_t play_buffer[GS_USB_HS_MAX_PACKET_SIZE]
+    __attribute__((section(".dtcm_scratch"))) __ALIGN_END;
+static CAN_PlayStatus play_status;
+#endif
 __ALIGN_BEGIN static uint8_t gs_ctrl_buffer[GS_USB_CTRL_BUFFER_SIZE] __ALIGN_END;
 /* Answers of health.c, too large for the stack of an interrupt. */
 __ALIGN_BEGIN static union
@@ -116,9 +122,19 @@ USBD_ClassTypeDef USBD_GS_USB =
 #endif
 };
 
-/* A second interface with one bulk endpoint carries the trigger recording. The
- * Linux gs_usb driver takes interface 0 only, so ba2_capture.py can use it. */
-#if BA2_HYPERRAM_BUFFERS
+/* A second interface carries the trigger recording to the PC and the frames of
+ * a playback to BA2. The Linux gs_usb driver takes interface 0 only, so
+ * ba2_capture.py and python/ba2 can use it. */
+#if BA2_CAN_PLAYBACK
+#define GS_USB_CFG_DESC_SIZE    55U
+#define GS_USB_RECORDS_DESC(max_packet) , \
+  0x09U, USB_DESC_TYPE_INTERFACE, 0x01U, 0x00U, \
+  0x02U, 0xFFU, 0x00U, 0x00U, 0x00U, \
+  0x07U, USB_DESC_TYPE_ENDPOINT, GS_USB_RECORDS_EP, 0x02U, \
+  LOBYTE(max_packet), HIBYTE(max_packet), 0x00U, \
+  0x07U, USB_DESC_TYPE_ENDPOINT, GS_USB_PLAY_EP, 0x02U, \
+  LOBYTE(max_packet), HIBYTE(max_packet), 0x00U
+#elif BA2_HYPERRAM_BUFFERS
 #define GS_USB_CFG_DESC_SIZE    48U
 #define GS_USB_RECORDS_DESC(max_packet) , \
   0x09U, USB_DESC_TYPE_INTERFACE, 0x01U, 0x00U, \
@@ -200,6 +216,13 @@ static uint8_t USBD_GS_USB_Init(USBD_HandleTypeDef *pdev, uint8_t cfgidx)
   pdev->ep_in[GS_USB_RECORDS_EP & 0x0FU].is_used = 1U;
   pdev->ep_in[GS_USB_RECORDS_EP & 0x0FU].maxpacket = max_packet;
 #endif
+#if BA2_CAN_PLAYBACK
+  (void)USBD_LL_OpenEP(pdev, GS_USB_PLAY_EP, USBD_EP_TYPE_BULK, max_packet);
+  pdev->ep_out[GS_USB_PLAY_EP & 0x0FU].is_used = 1U;
+  pdev->ep_out[GS_USB_PLAY_EP & 0x0FU].maxpacket = max_packet;
+  (void)USBD_LL_PrepareReceive(pdev, GS_USB_PLAY_EP,
+                               play_buffer, sizeof(play_buffer));
+#endif
   return (uint8_t)USBD_OK;
 }
 
@@ -216,6 +239,11 @@ static uint8_t USBD_GS_USB_DeInit(USBD_HandleTypeDef *pdev, uint8_t cfgidx)
   CAN_Buffers_CancelRead();
   (void)USBD_LL_CloseEP(pdev, GS_USB_RECORDS_EP);
   pdev->ep_in[GS_USB_RECORDS_EP & 0x0FU].is_used = 0U;
+#endif
+#if BA2_CAN_PLAYBACK
+  CAN_Play_UsbClosed();
+  (void)USBD_LL_CloseEP(pdev, GS_USB_PLAY_EP);
+  pdev->ep_out[GS_USB_PLAY_EP & 0x0FU].is_used = 0U;
 #endif
 
   (void)USBD_memset(&gs_handle, 0, sizeof(gs_handle));
@@ -399,6 +427,54 @@ static bool GS_USB_HealthSetup(USBD_HandleTypeDef *pdev,
   return false;
 }
 
+#if BA2_CAN_PLAYBACK
+/* Returns false when it is another request. */
+static bool GS_USB_PlaySetup(USBD_HandleTypeDef *pdev,
+                             USBD_SetupReqTypedef *req)
+{
+  bool in = (req->bmRequest & GS_USB_DIR_IN) != 0U;
+
+  if (in && (req->bRequest == GS_USB_BA2_PLAY_STATUS))
+  {
+    CAN_Play_GetStatus(&play_status);
+    (void)USBD_CtlSendData(
+        pdev, (uint8_t *)&play_status,
+        (req->wLength < sizeof(play_status)) ? req->wLength
+                                             : sizeof(play_status));
+    return true;
+  }
+  if (!in && (req->bRequest == GS_USB_BA2_PLAY_START) &&
+      (req->wLength == 0U) && CAN_Play_Start(req->wValue))
+  {
+    (void)USBD_CtlSendStatus(pdev);
+    return true;
+  }
+  if (!in && (req->bRequest == GS_USB_BA2_PLAY_STOP) && (req->wLength == 0U))
+  {
+    CAN_Play_Stop();
+    (void)USBD_CtlSendStatus(pdev);
+    return true;
+  }
+  if (!in && (req->bRequest == GS_USB_BA2_PLAY_PREPARE) &&
+      (req->wLength == sizeof(CAN_PlayConfig)))
+  {
+    gs_handle.pending_request = req->bRequest;
+    gs_handle.pending_channel = 0U;
+    gs_handle.pending_length = req->wLength;
+    gs_handle.pending_valid = 1U;
+    (void)USBD_CtlPrepareRx(pdev, gs_ctrl_buffer, req->wLength);
+    return true;
+  }
+  if ((req->bRequest >= GS_USB_BA2_PLAY_STATUS) &&
+      (req->bRequest <= GS_USB_BA2_PLAY_STOP))
+  {
+    USBD_CtlError(pdev, req);
+    return true;
+  }
+  return false;
+}
+#endif
+
 static uint8_t USBD_GS_USB_Setup(USBD_HandleTypeDef *pdev,
                                  USBD_SetupReqTypedef *req)
 {
@@ -427,6 +503,13 @@ static uint8_t USBD_GS_USB_Setup(USBD_HandleTypeDef *pdev,
     {
       return (uint8_t)USBD_OK;
     }
+#if BA2_CAN_PLAYBACK
+    if (((req->bmRequest & USB_REQ_RECIPIENT_MASK) ==
+         USB_REQ_RECIPIENT_DEVICE) && GS_USB_PlaySetup(pdev, req))
+    {
+      return (uint8_t)USBD_OK;
+    }
+#endif
 #if BA2_HYPERRAM_BUFFERS
     if ((req->bmRequest & USB_REQ_RECIPIENT_MASK) == USB_REQ_RECIPIENT_DEVICE)
     {
@@ -549,6 +632,14 @@ static uint8_t USBD_GS_USB_EP0_RxReady(USBD_HandleTypeDef *pdev)
     Clock_Set(&setting);
     return (uint8_t)USBD_OK;
   }
+#if BA2_CAN_PLAYBACK
+  if (request == GS_USB_BA2_PLAY_PREPARE)
+  {
+    CAN_PlayConfig config;
+    (void)memcpy(&config, gs_ctrl_buffer, sizeof(config));
+    return CAN_Play_Prepare(&config) ? (uint8_t)USBD_OK : (uint8_t)USBD_FAIL;
+  }
+#endif
 #if BA2_HYPERRAM_BUFFERS
   if (request == GS_USB_BA2_ARM)
   {
@@ -633,6 +724,17 @@ static uint8_t USBD_GS_USB_DataIn(USBD_HandleTypeDef *pdev, uint8_t epnum)
 
 static uint8_t USBD_GS_USB_DataOut(USBD_HandleTypeDef *pdev, uint8_t epnum)
 {
+#if BA2_CAN_PLAYBACK
+  if ((epnum & 0x0FU) == (GS_USB_PLAY_EP & 0x0FU))
+  {
+    if (CAN_Play_PacketReceived(play_buffer, USBD_LL_GetRxDataSize(pdev, epnum)))
+    {
+      (void)USBD_LL_PrepareReceive(pdev, GS_USB_PLAY_EP,
+                                   play_buffer, sizeof(play_buffer));
+    }
+    return (uint8_t)USBD_OK;
+  }
+#endif
   if ((epnum & 0x0FU) != (GS_USB_OUT_EP & 0x0FU))
   {
     return (uint8_t)USBD_FAIL;
@@ -778,6 +880,25 @@ void USBD_GS_USB_RetryOut(USBD_HandleTypeDef *pdev)
     gs_handle.held_length = 0U;
     (void)USBD_LL_PrepareReceive(pdev, GS_USB_OUT_EP,
                                  gs_rx_buffer, sizeof(gs_rx_buffer));
+  }
+  if (primask == 0U)
+  {
+    __enable_irq();
+  }
+}
+#endif
+
+#if BA2_CAN_PLAYBACK
+void USBD_GS_USB_PlayRoom(USBD_HandleTypeDef *pdev)
+{
+  uint32_t primask = __get_PRIMASK();
+
+  __disable_irq();
+  if ((pdev->dev_state == USBD_STATE_CONFIGURED) &&
+      (pdev->pClassData == &gs_handle) && CAN_Play_TakeHeld())
+  {
+    (void)USBD_LL_PrepareReceive(pdev, GS_USB_PLAY_EP,
+                                 play_buffer, sizeof(play_buffer));
   }
   if (primask == 0U)
   {

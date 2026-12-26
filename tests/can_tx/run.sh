@@ -6,12 +6,12 @@ fw="$here/../../firmBoard735"
 out="$(mktemp -d)"
 trap 'rm -rf "$out"' EXIT
 # The stub main.h must win over the real one, so the sources are copied.
-for f in can_tx can_sniffer can_capture_buffer can_buffers gs_usb_app; do
+for f in can_play can_tx can_sniffer can_capture_buffer can_buffers gs_usb_app; do
   cp "$fw/Core/Src/$f.c" "$fw/Core/Inc/$f.h" "$out"
 done
 cp "$fw"/Core/Inc/{hyperram_dma,sd_logger,console,health,fault_log,cpu_load,ba2_clock}.h "$out"
 cp "$fw"/USB_DEVICE/App/{usbd_gs_usb.c,usbd_gs_usb.h,usbd_gs_winusb.h,gs_usb_stats.h} "$out"
-cp "$here/stubs/main.h" "$here/test_can_tx.cpp" "$out"
+cp "$here/stubs/main.h" "$here"/test_can_tx.cpp "$here"/test_play.h "$out"
 sed -i '/UART_HandleTypeDef/d' "$out/console.h"
 for h in usbd_def usbd_core usbd_ctlreq usbd_ioreq usb_device stm32h7xx_hal; do
   echo '#include "main.h"' > "$out/$h.h"
@@ -24,7 +24,7 @@ build_and_run() {
   local flags=(-std=gnu++17 -g -O1 -fsanitize=address,undefined -I"$out"
                -D_Static_assert=static_assert -DTEST_CAN_TX="$2" -DTEST_HYPERRAM="$3")
   mkdir "$dir"
-  for src in can_tx can_sniffer can_capture_buffer can_buffers gs_usb_app usbd_gs_usb; do
+  for src in can_play can_tx can_sniffer can_capture_buffer can_buffers gs_usb_app usbd_gs_usb; do
     [[ $src == can_buffers && $3 == 0 ]] && continue
     g++ -x c++ -fpermissive -w "${flags[@]}" -c "$out/$src.c" -o "$dir/$src.o"
   done

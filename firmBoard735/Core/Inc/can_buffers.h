@@ -11,6 +11,8 @@
  *   Trigger  6.0 MiB  Ring. Records all the time and stops some time after
  *                     the trigger, until it is armed again.
  *   SD card  3.9 MiB  FIFO in front of the microSD card (sd_logger.c).
+ *                     A playback (can_play.h) uses the same part, so only one
+ *                     of the two can run.
  *
  * All records are CAN_SnifferFrame (72 bytes). Records with
  * CAN_FRAME_FLAG_EVENT are not CAN frames but CAN_EventRecord; they are kept
@@ -32,6 +34,8 @@
 /* A multiple of both the record size and the SD write size (7 x 72 x 8192). */
 #define CAN_BUFFERS_SD_BYTES         4128768U
 #define CAN_BUFFERS_SD_CHUNK_BYTES   8192U
+/* Blocks of a playback that fit into the SD card part. */
+#define CAN_BUFFERS_PLAY_BLOCKS      1075U
 
 typedef enum
 {
@@ -181,6 +185,10 @@ void CAN_Buffers_SdStop(void);
 const uint8_t *CAN_Buffers_SdTakeChunk(uint32_t *bytes, bool partial);
 void CAN_Buffers_SdReleaseChunk(void);
 bool CAN_Buffers_SdEmpty(void);
+bool CAN_Buffers_SdActive(void);
+
+/* A copy for the playback is on its way. */
+bool CAN_Buffers_PlayCopyRunning(void);
 
 /* One line per second. */
 void CAN_Buffers_Log(void);

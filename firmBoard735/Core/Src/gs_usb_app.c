@@ -972,6 +972,9 @@ void GS_USB_App_Task(void)
 #if BA2_CAN_TX
   USBD_GS_USB_RetryOut(&hUsbDeviceHS);
 #endif
+#if BA2_CAN_PLAYBACK
+  USBD_GS_USB_PlayRoom(&hUsbDeviceHS);
+#endif
 
 #if BA2_TEST_USB_STALL_MS
   if ((now % 10000U) < (BA2_TEST_USB_STALL_MS))
