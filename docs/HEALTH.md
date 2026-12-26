@@ -7,9 +7,9 @@ the [feature list](FEATURE_LIST.md).
 State: 2026-12-26. Tested on the board, Windows 11 and the J-Link: crashes and hangs in both builds,
 100 % load at 1M/5M (0 of 860,000 frames lost, processor load 44 %), 92,630 frames per channel lost
 on purpose and all of them reported, bus-off 48 times, bus load within 0.2 points. The production build
-restarted 20 of 20 times by command, about 1 s each, and ran 77 minutes at 50 % load: 9.9 million
+restarted 20 of 20 times by command, about 1 s each, and ran 77 minutes at 31 % bus load (50 on the generator): 9.9 million
 frames per channel, none lost. On Linux: the Jenkins profiles and the station test, bus states, bus-off
-18 times, a real loss of 780,550 frames reported exactly, crashes and hangs in both builds. **Not yet
+18 times, a real loss of 31,927 of 780,550 frames reported exactly, crashes and hangs in both builds. **Not yet
 tested: faults of the HyperRAM and the supply on the board, a 72 h run.**
 
 ## Ask BA2
