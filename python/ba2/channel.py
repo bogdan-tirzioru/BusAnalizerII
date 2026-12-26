@@ -8,14 +8,19 @@ from collections.abc import Callable, Iterable, Mapping
 
 import can
 
+from .buserror import BusError
+from .control import STOPPED
 from .database import Database
-from .errors import Ba2Error, NotAcknowledged, NotReceived
+from .errors import Ba2Error, FramesLost, NotAcknowledged, NotReceived
 from .frame import Frame
+from .length import duration
 
 # Frames that wait for receive(). About 1 minute of a full bus.
 MAX_WAITING = 1_000_000
 # Frames on their way at the same time. Linux takes 10 per channel, BA2 16.
 WINDOW = 8
+# Seconds that a frame can wait in the PC while a bus load is measured.
+LATE = 0.2
 
 
 class _Sent:
@@ -34,22 +39,31 @@ class Channel:
 
     def __init__(self, bus: can.BusABC, name: str, fd: bool = False, listen_only: bool = False,
                  database: Database | None = None, on_close: Callable[[], None] | None = None,
-                 exact_times: bool = False):
+                 exact_times: bool = False, bitrate: int = 1_000_000,
+                 data_bitrate: int | None = None, allow_loss: bool = False):
         self.bus = bus               # the python-can bus, for what is missing here
         self.name = name
         self.fd = fd
         self.listen_only = listen_only
         self.database = database
         self.exact_times = exact_times   # measured by BA2, else by the PC
-        self.error_frames = 0
+        self.bitrate, self.data_bitrate = bitrate, data_bitrate
+        self.allow_loss = allow_loss
+        self.lost = 0                    # frames that BA2 or the PC lost
+        self.bus_errors = 0              # reports of BA2, at most 1000 a second
+        self.last_bus_error = ""
+        self.state = "active"            # or warning, passive, bus-off
+        self.states: collections.Counter[str] = collections.Counter()   # how often it got there
         self._on_close = on_close
         self._changed = threading.Condition()
         self._send_lock = threading.Lock()
-        self._received: collections.deque[tuple[float, Frame]] = collections.deque()
+        self._received: collections.deque[tuple[float, Frame | FramesLost]] =\
+            collections.deque()
         self._count = 0              # frames received since the channel was opened
         self._on_the_way: collections.deque[_Sent] = collections.deque()
         self._failure: str | None = None
         self._closing = False
+        self._measured: list[tuple[float, Frame]] | None = None
         self._reader = threading.Thread(target=self._read, name=f"ba2 {name}", daemon=True)
         self._reader.start()
 
@@ -170,6 +184,10 @@ class Channel:
                      f.database or self.database)
 
     def _no_answer(self, what: str) -> str:
+        if self.state != "active":
+            what += f" (the bus state is {self.state})"
+        if self.last_bus_error:
+            what += f", {self.bus_errors} bus errors, the last a {self.last_bus_error}"
         return (f"{self.name} {what}. Possible causes: no other node is on the bus or it has "
                 "other bit rates, the wiring, or a BA2 firmware that can't send (before 2026-12-25). "
                 "BA2 keeps trying until the channel is closed")
@@ -177,7 +195,8 @@ class Channel:
     # ---- receiving
 
     def receive(self, timeout: float = 1.0) -> Frame | None:
-        """The next frame, or None if none comes in time."""
+        """The next frame, or None if none comes in time. FramesLost if BA2 could not
+        bring the frames before it; see open(allow_loss=)."""
         return self._next(time.monotonic() + timeout)
 
     def _next(self, end: float) -> Frame | None:
@@ -186,7 +205,12 @@ class Channel:
             self._changed.wait_for(lambda: self._received or self._failure,
                                    max(0.0, end - time.monotonic()))
             if self._received:
-                return self._received.popleft()[1] if self._received[0][0] <= end else None
+                if self._received[0][0] > end:
+                    return None
+                item = self._received.popleft()[1]
+                if isinstance(item, FramesLost):
+                    raise item
+                return item
             self._check()
             return None
 
@@ -229,6 +253,28 @@ class Channel:
         raise NotReceived(f"{self.name}: no {what} within {timeout:g} s"
                           + (f"; {near}" if near else "") + f"; received: {others}")
 
+    def load(self, seconds: float = 1.0) -> float:
+        """Measures the bus load for this long: 0.0 = quiet, 1.0 = no pause between the
+        frames. From the exact length of each frame on the bus, those of BA2 included.
+        Frames that were destroyed by a bus error do not count."""
+        with self._changed:
+            self._check()
+            self._measured = measured = []
+            start = time.monotonic()
+            # With exact times it also waits for the last frames, which come late.
+            self._changed.wait_for(lambda: self._failure or self._closing,
+                                   seconds + (LATE if self.exact_times else 0))
+            elapsed = time.monotonic() - start
+            self._measured = None
+            self._check()
+        if self.exact_times and measured:
+            # When they were on the bus counts, not when the PC got them. The fastest
+            # frame tells how BA2's clock and the one of the PC belong together.
+            start -= min(came - f.timestamp for came, f in measured)
+            measured = [(came, f) for came, f in measured if 0 <= f.timestamp - start < seconds]
+            elapsed = seconds
+        return sum(duration(f, self.bitrate, self.data_bitrate) for _, f in measured) / elapsed
+
     def _check_spec(self, message: str | int, signals) -> Callable[[Frame], bool]:
         if isinstance(message, str):
             db = self._database(message)
@@ -254,20 +300,27 @@ class Channel:
     # ---- reader thread
 
     def _read(self) -> None:
+        take_lost = getattr(self.bus, "take_lost", lambda: 0)      # only linux.py has it
         while not self._closing:
             try:
                 m = self.bus.recv(0.1)
                 now = time.monotonic()
                 if m is None:
                     continue
+                if (lost := take_lost()):
+                    with self._changed:
+                        self._lose(lost, f"the PC was too busy and lost {lost} frames here. A "
+                                   "larger buffer helps: sudo sysctl net.core.rmem_max=8388608", now)
                 if m.is_error_frame:
-                    self.error_frames += 1
+                    self._bus_error(BusError.decode(m.arbitration_id, m.data, m.timestamp), now)
                     continue
                 frame = Frame.from_message(m, self.name, self.database)
             except Exception as e:       # whatever it is, the test must hear of it
                 self._fail(f"lost the connection to {self.name}: {e}")
                 return
             with self._changed:
+                if self._measured is not None:
+                    self._measured.append((now, frame))
                 if not m.is_rx and self._on_the_way and self._on_the_way[0].frame == frame:
                     sent = self._on_the_way.popleft()
                     sent.time, sent.position = m.timestamp, self._count
@@ -281,7 +334,28 @@ class Channel:
                            "receive() or clear() more often")
                 return
 
+    def _bus_error(self, error: BusError, now: float) -> None:
+        with self._changed:
+            if error.state and error.state != self.state:
+                self.state = error.state
+                self.states[error.state] += 1
+            if error.text:
+                self.bus_errors += 1
+                self.last_bus_error = error.text
+            if error.lost:
+                self._lose(error.lost, f"BA2 lost {error.lost} or more frames here. The error "
+                           "log tells where (ba2 errors)", now)
+            self._changed.notify_all()
+        if error.stopped:
+            self._fail(f"{self.name}: {STOPPED}")
+
+    def _lose(self, count: int, text: str, now: float) -> None:
+        self.lost += count
+        if not self.allow_loss:
+            self._received.append((now, FramesLost(f"{self.name}: {text}", count)))
+            self._count += 1
+
     def _fail(self, text: str) -> None:
         with self._changed:
-            self._failure = text
+            self._failure = self._failure or text      # the first one is the cause
             self._changed.notify_all()

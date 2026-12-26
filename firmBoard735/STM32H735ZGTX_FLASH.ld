@@ -221,6 +221,17 @@ SECTIONS
   ASSERT(SIZEOF(.can_tx_ram) <= LENGTH(RAM_D3),
          "CAN transmit queue exceeds dedicated RAM_D3")
 
+  /* Reset reason and error log (fault_log.c). At the end of RAM_D3, a fixed
+   * place, so another firmware version finds the notes too. */
+  .kept_ram ORIGIN(RAM_D3) + LENGTH(RAM_D3) - 0x800 (NOLOAD) :
+  {
+    __kept_ram_start__ = .;
+    KEEP(*(.kept_ram))
+    __kept_ram_end__ = .;
+  } >RAM_D3
+
+  ASSERT(SIZEOF(.kept_ram) <= 0x800, "Notes exceed their place in RAM_D3")
+
   /* Remove information from the standard libraries */
   /DISCARD/ :
   {

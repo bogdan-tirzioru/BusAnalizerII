@@ -5,6 +5,7 @@ from __future__ import annotations
 import struct
 import sys
 import time
+import warnings
 
 import can
 
@@ -12,8 +13,11 @@ from .errors import Ba2Error
 from .timing import Timing
 
 VID, PID = 0x1209, 0x2323
+BREQ_MODE = 2
 BREQ_TIMESTAMP = 6
 FEATURE_HW_TIMESTAMP = 1 << 4
+FEATURE_BERR_REPORTING = 1 << 12
+BUSY_S = 1.5
 PRODUCT = "BusAnalyzerII gs_usb"
 HINT = ("Is it plugged in? Windows needs a firmware with the USB description for Windows "
         "(docs/WINDOWS.md), Linux the rights to the USB device (hil/udev/99-busanalizer-usb.rules)")
@@ -86,22 +90,55 @@ def has_exact_times(bus: can.BusABC) -> bool:
     return bool(bus._dev.bt_const.feature & FEATURE_HW_TIMESTAMP)
 
 
-def open_bus(name: str, timing: Timing, listen_only: bool) -> can.BusABC:
-    device, _ = _package()
+def _acquire(device, name: str):
+    """The board, once nobody else has it: Windows needs a moment to end a killed program."""
     serial, _, number = name.rpartition("@")
+    end = time.monotonic() + BUSY_S
+    while True:
+        try:
+            return device.GsUsbDevice.acquire_channel(serial, int(number))[0]
+        except LookupError as e:
+            # The package counts a board that is in use as one with a single channel.
+            busy = isinstance(e, device.InterfaceBusyError) or "out of range" in str(e)
+            if not busy:
+                raise can.CanInitializationError(str(e)) from e
+            if time.monotonic() >= end:
+                raise can.CanInitializationError(
+                    f"BA2 {serial} is in use by another program") from e
+        time.sleep(0.05)
+
+
+def _start_clean(board, timeout_error: type[Exception]) -> None:
+    """Takes the channels off the bus that a killed program left on, and drops the last
+    frames that nobody collected."""
+    for channel in range(board.channel_count):
+        board.ctrl_out(BREQ_MODE, bytes(8), channel)
+    end = time.monotonic() + 0.5
+    while time.monotonic() < end:
+        try:
+            board.usb.read(board.ep_in, 512, 20)
+        except timeout_error:
+            return
+
+
+def open_bus(name: str, timing: Timing, listen_only: bool) -> can.BusABC:
+    device, usb_core = _package()
+    board = _acquire(device, name)
     try:
-        board, _ = device.GsUsbDevice.acquire_channel(serial, int(number))
-    except LookupError as e:
-        raise can.CanInitializationError(str(e)) from e
-    try:
+        if board._reader is None:        # no channel is open, and only we have BA2
+            _start_clean(board, usb_core.USBTimeoutError)
         # Before the first channel is on the bus: its frames need the clock.
         if board.bt_const.feature & FEATURE_HW_TIMESTAMP and not isinstance(board._clock, _Clock):
             board._clock = _Clock(board)
-        return _open(name, timing, listen_only)
+        return _open(name, timing, listen_only,
+                     bool(board.bt_const.feature & FEATURE_BERR_REPORTING))
     finally:
         board.release()          # the bus holds it now
 
 
-def _open(name: str, timing: Timing, listen_only: bool) -> can.BusABC:
+def _open(name: str, timing: Timing, listen_only: bool, error_frames: bool) -> can.BusABC:
+    # The package warns of lost frames, ba2.Channel raises an error for them.
+    warnings.filterwarnings("ignore", "gs_usb_fd: the device dropped frames", RuntimeWarning)
     return can.Bus(interface="gs_usb_fd", channel=name, timing=timing.python_can(),
-                   listen_only=listen_only, receive_own_messages=True)
+                   listen_only=listen_only, receive_own_messages=True,
+                   error_frames=error_frames)

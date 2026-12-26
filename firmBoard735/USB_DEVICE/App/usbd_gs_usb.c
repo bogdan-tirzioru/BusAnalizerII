@@ -8,10 +8,12 @@
  */
 #include "usbd_gs_usb.h"
 
+#include "ba2_clock.h"
 #include "can_buffers.h"
 #include "can_sniffer.h"
 #include "main.h"
 #include "gs_usb_app.h"
+#include "health.h"
 #include "gs_usb_stats.h"
 #include "usbd_gs_winusb.h"
 #include "usbd_core.h"
@@ -26,6 +28,8 @@
 #define GS_USB_FEATURES \
     (GS_CAN_FEATURE_LISTEN_ONLY | GS_CAN_FEATURE_FD | \
      GS_CAN_FEATURE_BT_CONST_EXT | \
+     GS_CAN_FEATURE_GET_STATE | \
+     (BA2_HYPERRAM_BUFFERS ? GS_CAN_FEATURE_BERR_REPORTING : 0UL) | \
      (GS_USB_FRAME_TIMES ? GS_CAN_FEATURE_HW_TIMESTAMP : 0UL))
 /* bMaxPower in 2 mA. Sending, the transceiver of J5 alone takes 150 to 200 mA
  * (ADM3055E at 5 Mbit/s). */
@@ -68,6 +72,14 @@ static uint8_t *USBD_GS_USB_GetDeviceQualifierDesc(uint16_t *length);
 static USBD_GS_USB_HandleTypeDef gs_handle;
 __ALIGN_BEGIN static uint8_t gs_rx_buffer[GS_USB_HS_MAX_PACKET_SIZE] __ALIGN_END;
 __ALIGN_BEGIN static uint8_t gs_ctrl_buffer[GS_USB_CTRL_BUFFER_SIZE] __ALIGN_END;
+/* Answers of health.c, too large for the stack of an interrupt. */
+__ALIGN_BEGIN static union
+{
+  Health_Version version;
+  Health_Status status;
+  FaultLog_Entry errors[GS_USB_ERRORS_AT_ONCE];
+} health_answer __ALIGN_END;
+static volatile uint32_t completed;
 
 _Static_assert(sizeof(GS_USB_DeviceConfig) == 12U,
                "gs_usb device config ABI mismatch");
@@ -321,6 +333,72 @@ static uint8_t GS_USB_Ba2Setup(USBD_HandleTypeDef *pdev,
 }
 #endif
 
+/* Returns false when it is another request. */
+static bool GS_USB_HealthSetup(USBD_HandleTypeDef *pdev,
+                               USBD_SetupReqTypedef *req)
+{
+  uint32_t length = 0U;
+
+  if ((req->bmRequest & GS_USB_DIR_IN) != 0U)
+  {
+    switch (req->bRequest)
+    {
+      case GS_USB_BA2_VERSION:
+        Health_GetVersion(&health_answer.version);
+        length = sizeof(health_answer.version);
+        break;
+      case GS_USB_BA2_HEALTH:
+        Health_GetStatus(&health_answer.status);
+        length = sizeof(health_answer.status);
+        break;
+      case GS_USB_BA2_ERRORS:
+        /* A line that a reset has cut off is left out as an empty one. */
+        while ((length < sizeof(health_answer.errors)) &&
+               ((req->wValue + (length / sizeof(FaultLog_Entry))) <
+                FAULT_LOG_ENTRIES) &&
+               ((req->wValue + (length / sizeof(FaultLog_Entry))) <
+                FaultLog_Total()))
+        {
+          FaultLog_Entry *entry =
+              &health_answer.errors[length / sizeof(FaultLog_Entry)];
+
+          if (!FaultLog_Get(req->wValue + (length / sizeof(FaultLog_Entry)),
+                            entry))
+          {
+            (void)memset(entry, 0, sizeof(*entry));
+          }
+          length += sizeof(FaultLog_Entry);
+        }
+        break;
+      default:
+        return false;
+    }
+    (void)USBD_CtlSendData(pdev, (uint8_t *)&health_answer,
+                           (req->wLength < length) ? req->wLength : length);
+    return true;
+  }
+
+  if ((req->bRequest == GS_USB_BA2_RESTART) &&
+      (req->wValue == GS_USB_RESTART_KEY) && (req->wLength == 0U))
+  {
+    /* The answer goes out first. Works while the main loop hangs. */
+    (void)USBD_CtlSendStatus(pdev);
+    Health_RequestRestart(RESET_COMMAND_USB);
+    return true;
+  }
+  if ((req->bRequest == GS_USB_BA2_TIME) &&
+      (req->wLength == sizeof(Clock_Setting)))
+  {
+    gs_handle.pending_request = req->bRequest;
+    gs_handle.pending_channel = 0U;
+    gs_handle.pending_length = req->wLength;
+    gs_handle.pending_valid = 1U;
+    (void)USBD_CtlPrepareRx(pdev, gs_ctrl_buffer, req->wLength);
+    return true;
+  }
+  return false;
+}
+
 static uint8_t USBD_GS_USB_Setup(USBD_HandleTypeDef *pdev,
                                  USBD_SetupReqTypedef *req)
 {
@@ -343,6 +421,11 @@ static uint8_t USBD_GS_USB_Setup(USBD_HandleTypeDef *pdev,
 
       return (uint8_t)USBD_CtlSendData(
           pdev, (uint8_t *)set, (req->wLength < length) ? req->wLength : length);
+    }
+    if (((req->bmRequest & USB_REQ_RECIPIENT_MASK) ==
+         USB_REQ_RECIPIENT_DEVICE) && GS_USB_HealthSetup(pdev, req))
+    {
+      return (uint8_t)USBD_OK;
     }
 #if BA2_HYPERRAM_BUFFERS
     if ((req->bmRequest & USB_REQ_RECIPIENT_MASK) == USB_REQ_RECIPIENT_DEVICE)
@@ -374,6 +457,16 @@ static uint8_t USBD_GS_USB_Setup(USBD_HandleTypeDef *pdev,
             (req->wLength < sizeof(now)) ? req->wLength : sizeof(now));
       }
 #endif
+      if ((req->bRequest == GS_USB_BREQ_GET_STATE) && (channel_valid != 0U))
+      {
+        GS_USB_DeviceState state;
+
+        GS_USB_App_GetState((uint8_t)req->wValue, &state);
+        (void)memcpy(gs_ctrl_buffer, &state, sizeof(state));
+        return (uint8_t)USBD_CtlSendData(
+            pdev, gs_ctrl_buffer,
+            (req->wLength < sizeof(state)) ? req->wLength : sizeof(state));
+      }
       if ((req->bRequest == GS_USB_BREQ_BT_CONST) && (channel_valid != 0U))
       {
         return GS_USB_SendBitTimingConst(pdev, req->wLength);
@@ -448,6 +541,14 @@ static uint8_t USBD_GS_USB_EP0_RxReady(USBD_HandleTypeDef *pdev)
   channel = gs_handle.pending_channel;
   gs_handle.pending_valid = 0U;
 
+  if (request == GS_USB_BA2_TIME)
+  {
+    Clock_Setting setting;
+
+    (void)memcpy(&setting, gs_ctrl_buffer, sizeof(setting));
+    Clock_Set(&setting);
+    return (uint8_t)USBD_OK;
+  }
 #if BA2_HYPERRAM_BUFFERS
   if (request == GS_USB_BA2_ARM)
   {
@@ -500,6 +601,7 @@ static uint8_t USBD_GS_USB_DataIn(USBD_HandleTypeDef *pdev, uint8_t epnum)
     return (uint8_t)USBD_FAIL;
   }
 
+  completed++;
   GS_USB_Stats_RecordTransferCompleted(gs_handle.tx_length);
 
   if (gs_handle.tx_pending != 0U)
@@ -697,4 +799,9 @@ uint8_t USBD_GS_USB_TxSlotsAvailable(USBD_HandleTypeDef *pdev)
   used = (gs_handle.tx_busy != 0U) ? 1U : 0U;
   used += (gs_handle.tx_pending != 0U) ? 1U : 0U;
   return (uint8_t)(2U - used);
+}
+
+uint32_t USBD_GS_USB_Completed(void)
+{
+  return completed;
 }

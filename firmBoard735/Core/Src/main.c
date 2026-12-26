@@ -37,6 +37,7 @@
 #include "board_id.h"
 #include "rtc_test.h"
 #include "gs_usb_app.h"
+#include "health.h"
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
@@ -101,7 +102,7 @@ int main(void)
 {
 
   /* USER CODE BEGIN 1 */
-
+  Health_Start();
   /* USER CODE END 1 */
 
   /* MPU Configuration--------------------------------------------------------*/
@@ -150,6 +151,7 @@ int main(void)
   /* Before USB: the PC may ask for the time as soon as it sees BA2. */
   CAN_Sniffer_StartTime();
 #endif
+  Health_ClocksReady();
 
   /* USER CODE END SysInit */
 
@@ -171,6 +173,7 @@ int main(void)
          (unsigned long)SystemCoreClock);
   BoardID_Init();
   BoardID_Print(&huart1);
+  Health_PrintStart();
 
 #if BA2_ENABLE_RTC
   RTC_Test(&hrtc, &huart1);
@@ -217,19 +220,24 @@ int main(void)
   uint64_t previous_capture_cycles = 0U;
   uint32_t previous_measured_frames = 0U;
   CPU_Load_Start();
+  Health_MainLoop();
   while (1)
   {
     /* USER CODE END WHILE */
 
     /* USER CODE BEGIN 3 */
+    FaultLog_SetStage(STAGE_CAN);
 #if BA2_ENABLE_CAN
 	CAN_Sniffer_Process();
 #endif
 
 #if BA2_CAN_HOST_CONTROLLED
+      FaultLog_SetStage(STAGE_USB);
       GS_USB_App_Task();
 #if BA2_HYPERRAM_BUFFERS
+      FaultLog_SetStage(STAGE_BUFFERS);
       CAN_Buffers_Service();
+      FaultLog_SetStage(STAGE_SD);
       SD_Logger_Task();
 #endif
 #elif BA2_ENABLE_CAN && BA2_ENABLE_HYPERRAM
@@ -237,6 +245,8 @@ int main(void)
 #endif
 
 
+      FaultLog_SetStage(STAGE_REPORTS);
+      Health_Task();
       uint32_t now = HAL_GetTick();
 
       if ((now - can_stats_tick) >= 1000U)
@@ -244,6 +254,7 @@ int main(void)
           can_stats_tick = now;
           CPU_LoadStats cpu;
           CPU_Load_SnapshotAndReset(&cpu);
+          Health_SetLoad(&cpu);
           Console_Printf(
               "CPU load=%lu.%lu%% usbIrq=%lu.%lu%% loops=%lu min=%lu max=%lu\r\n",
               (unsigned long)(cpu.load_permille / 10U),
@@ -311,7 +322,11 @@ int main(void)
               (unsigned long)CAN_Sniffer_GetChannelBusErrorCount(CAN_SNIFFER_CHANNEL_2));
 #endif
       }
-      CPU_Load_LoopTick();
+#if BA2_HYPERRAM_BUFFERS
+      CPU_Load_LoopTick(CAN_Buffers_Waited());
+#else
+      CPU_Load_LoopTick(false);
+#endif
   }
   /* USER CODE END 3 */
 }
@@ -834,24 +849,8 @@ void Error_Handler(void)
 {
   /* USER CODE BEGIN Error_Handler_Debug */
   /* User can add his own implementation to report the HAL error return state */
-  void *caller = __builtin_return_address(0);
-  __disable_irq();
-  /* Polled print so a stop here is visible on the SV1 console. */
-  if (huart1.Instance != NULL)
-  {
-    char text[64];
-    int length = snprintf(text, sizeof(text),
-                          "\r\nERROR: Error_Handler called from 0x%08lX\r\n",
-                          (unsigned long)(uintptr_t)caller);
-    (void)HAL_UART_AbortTransmit(&huart1);
-    if (length > 0)
-    {
-      (void)HAL_UART_Transmit(&huart1, (uint8_t *)text, (uint16_t)length, 100U);
-    }
-  }
-  while (1)
-  {
-  }
+  /* Development stops here, production restarts (BA2_PRODUCTION, main.h). */
+  FaultLog_Fatal((uint32_t)__builtin_return_address(0));
   /* USER CODE END Error_Handler_Debug */
 }
 #ifdef USE_FULL_ASSERT

@@ -24,6 +24,7 @@ SO_TIMESTAMPNS = 35
 SO_TIMESTAMPING = 37
 SOFTWARE_TIMES = 1 << 3 | 1 << 4         # SOF_TIMESTAMPING_RX_SOFTWARE, _SOFTWARE
 HARDWARE_TIMES = 1 << 2 | 1 << 6         # SOF_TIMESTAMPING_RX_HARDWARE, _RAW_HARDWARE
+SO_RXQ_OVFL = 40                         # tells how many frames did not fit into the socket
 SIOCETHTOOL = 0x8946
 ETHTOOL_GET_TS_INFO = 0x41
 HINT = ("Is it plugged in, and is the driver loaded (sudo modprobe gs_usb)? A program that opened "
@@ -116,20 +117,40 @@ def _exact_time(ancillary: list[tuple[int, int, bytes]]) -> list[tuple[int, int,
             linux_s, linux_ns, _, _, ba2_s, ba2_ns = struct.unpack("@6l", value)
             exact = (ba2_s, ba2_ns) if ba2_s or ba2_ns else (linux_s, linux_ns)
             return [(level, SO_TIMESTAMPNS, struct.pack("@2l", *exact))]
+        if (level, kind) == (socket.SOL_SOCKET, SO_TIMESTAMPNS):
+            return [(level, kind, value)]
     return []
 
 
-class _TimedSocket(socket.socket):
-    """python-can asks its socket for the time at which Linux got a frame. This one
-    answers with the time at which BA2 saw it on the bus."""
+class _Socket(socket.socket):
+    """For python-can. It counts the frames that Linux dropped because this program did
+    not read in time. When asked for the time at which Linux got a frame, it answers with
+    the time at which BA2 saw it on the bus, if BA2 measures it."""
+
+    dropped = told = 0
 
     def recvmsg(self, size, *_):
-        data, ancillary, flags, address = super().recvmsg(size, socket.CMSG_SPACE(48))
+        data, ancillary, flags, address = super().recvmsg(
+            size, socket.CMSG_SPACE(48) + socket.CMSG_SPACE(4))
+        for level, kind, value in ancillary:
+            if (level, kind) == (socket.SOL_SOCKET, SO_RXQ_OVFL):
+                self.dropped = struct.unpack("=I", value)[0]
         return data, _exact_time(ancillary), flags, address
+
+    def take_lost(self) -> int:
+        """How many were dropped before the last frame, since the last call."""
+        lost, self.told = (self.dropped - self.told) & 0xFFFFFFFF, self.dropped
+        return lost
+
+
+def _count_lost_frames(bus: can.BusABC) -> None:
+    bus.socket = _Socket(fileno=bus.socket.detach())
+    bus.socket.setsockopt(socket.SOL_SOCKET, SO_RXQ_OVFL, 1)
+    bus.socket.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 8 << 20)
+    bus.take_lost = bus.socket.take_lost
 
 
 def _use_exact_times(bus: can.BusABC) -> None:
-    bus.socket = _TimedSocket(fileno=bus.socket.detach())
     bus.socket.setsockopt(socket.SOL_SOCKET, SO_TIMESTAMPNS, 0)
     bus.socket.setsockopt(socket.SOL_SOCKET, SO_TIMESTAMPING, SOFTWARE_TIMES | HARDWARE_TIMES)
 
@@ -145,17 +166,25 @@ def open_bus(name: str, timing: Timing, listen_only: bool
         if up and _in_use(name):
             raise Ba2Error(f"{name} is in use with other settings. Close the other program, or "
                            "use the same bit rates and listen_only")
-        _set(name, [down, ["link", "set", "dev", name, "type", "can",
-                           *timing.ip_arguments(listen_only)],
-                    ["link", "set", "dev", name, "up"]])
+        settings = ["link", "set", "dev", name, "type", "can", *timing.ip_arguments(listen_only)]
+        go = ["link", "set", "dev", name, "up"]
+        try:
+            _set(name, [down, [*settings, "berr-reporting", "on"], go])
+        except Ba2Error:             # firmware without reports of bus errors
+            _set(name, [down, settings, go])
 
         def on_close() -> None:      # BA2 leaves the bus and drops unsent frames
             if not _in_use(name):
-                _set(name, [down])
+                try:
+                    _set(name, [down])
+                except Ba2Error:
+                    # Gone after a restart or unplugged: the channel has told that.
+                    if os.path.exists(os.path.join(SYS_NET, name)):
+                        raise
     try:
         bus = can.Bus(interface="socketcan", channel=name, fd=timing.fd,
                       receive_own_messages=True)
-        bus.socket.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 8 << 20)
+        _count_lost_frames(bus)
         if has_exact_times(name):
             _use_exact_times(bus)
     except Exception:

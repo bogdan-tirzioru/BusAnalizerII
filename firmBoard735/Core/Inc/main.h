@@ -79,6 +79,28 @@ void Error_Handler(void);
 #endif
 
 /*
+ * What BA2 does at an error that it can't carry on with (docs/HEALTH.md):
+ * 0 = development build: it stops, says why on the console and answers there.
+ * 1 = production build: it restarts, with a watchdog for a hanging program.
+ * Both write every error to the error log. Restart by command works in both.
+ */
+#ifndef BA2_PRODUCTION
+#define BA2_PRODUCTION       0
+#endif
+
+/* Firmware version for the PC and the console. Raise it with every change that
+ * users notice. The commit is filled in by hil/write_build_config.sh. */
+#ifndef BA2_VERSION
+#define BA2_VERSION          "0.2.0"
+#endif
+#ifndef BA2_GIT_COMMIT
+#define BA2_GIT_COMMIT       "unknown"
+#endif
+#ifndef BA2_GIT_MODIFIED
+#define BA2_GIT_MODIFIED     0  /* 1 = built from files that are not in git */
+#endif
+
+/*
  * Feature switches. 1 = block is initialised and run, 0 = skipped.
  * Clock, GPIO, DMA and USART1 (console) are always on.
  * Each MX_xxx_Init() returns early from its USER CODE 0 block when its

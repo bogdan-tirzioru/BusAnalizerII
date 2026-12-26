@@ -81,6 +81,9 @@ frame per 90 MB read. A 3 s pause of the PC is about 3 MB.
 
 ## Checking it
 
+Each block has a checksum. A damaged block is dropped and its frames are reported
+as lost, see [HEALTH.md](HEALTH.md). The part for the SD card has none.
+
 The console prints one line per second:
 
 ```

@@ -7,6 +7,7 @@
 #include "can_sniffer.h"
 #include "console.h"
 #include "gs_usb_app.h"
+#include "health.h"
 #include "hyperram_dma.h"
 #include "sd_logger.h"
 
@@ -33,7 +34,19 @@ _Static_assert(((CAN_BUFFERS_SD_BYTES % sizeof(CAN_SnifferFrame)) == 0U) &&
 /* A reader this far behind loses records, so the others keep theirs. */
 #define READER_DROP_AT      (CAN_CAPTURE_CAPACITY - 512U)
 
-#define STAGE_RECORDS       32U
+/* What is written to the USB part in one copy is a block with a checksum, and
+ * is read back as a whole. */
+#define STAGE_RECORDS       BATCH_RECORDS
+#define USB_BLOCKS          (CAN_BUFFERS_USB_RECORDS / USB_MIN_BATCH)
+/* The recording has a checksum for each piece that the PC reads at once. */
+#define PIECE_RECORDS       CAN_BUFFERS_READ_RECORDS
+#define PIECES              (CAN_BUFFERS_TRIGGER_RECORDS / PIECE_RECORDS)
+_Static_assert((CAN_BUFFERS_TRIGGER_RECORDS % PIECE_RECORDS) == 0U,
+               "the recording must hold whole pieces");
+
+/* Memory test in the reserved part. */
+#define TEST_WORDS          64U
+#define TEST_EVERY_MS       5000U
 #define STAGE_COUNT         2U
 
 #define DEFAULT_POST_MS     2000U
@@ -50,6 +63,8 @@ typedef enum
   OP_SD_IN,
   OP_SD_OUT,
   OP_READ,
+  OP_CHECK_IN,        /* memory test: write, */
+  OP_CHECK_OUT,       /* read back           */
   OP_COUNT,
   OP_TEST
 } OpType;
@@ -59,7 +74,11 @@ static struct
   OpType type;
   uint32_t size;      /* records, for OP_SD_OUT bytes */
   uint32_t sequence;  /* first record of a copy from the SRAM queue */
+  uint32_t sum;       /* of what is written, or what must be read   */
+  uint32_t skip;      /* OP_READ: records in front of the wanted    */
 } op;
+/* The last read did not fit to its checksum and is done once more. */
+static bool read_again;
 static uint32_t next_op;
 
 static struct
@@ -76,7 +95,33 @@ static struct
   uint32_t stage_pos;
   uint32_t stage_size[STAGE_COUNT];
   uint32_t marker_us; /* time of the last event record read */
+  uint32_t blocks_in; /* written and read, count on         */
+  uint32_t blocks_out;
+  uint32_t taken;     /* records that left the stage        */
+  uint32_t lost_frames[2];     /* per channel, since power-up       */
+  uint32_t loss[2];   /* the same, not yet told to the PC   */
+  uint32_t loss_at;   /* the reader is there at this taken  */
+  bool loss_waits;
+  uint32_t gap_at;    /* a damaged block was left out here  */
+  uint32_t gap;       /* its records, 0 = no gap            */
+  bool find_marker;   /* a block is missing: the time of the frames is
+                       * unknown until the next event record        */
 } usb;
+
+/* Checksums stay in the internal RAM. */
+static uint32_t usb_sums[USB_BLOCKS] DTCM_SCRATCH;
+static uint8_t usb_counts[USB_BLOCKS] DTCM_SCRATCH;
+static uint32_t piece_sums[PIECES] DTCM_SCRATCH;
+
+static struct
+{
+  uint32_t damaged;
+  uint32_t errors;
+  uint32_t copy_errors;   /* already reported */
+  uint32_t tick;
+  bool written;
+  uint32_t seed;
+} check;
 
 static struct
 {
@@ -126,6 +171,22 @@ static uint8_t sd_chunk[CAN_BUFFERS_SD_CHUNK_BYTES] __attribute__((aligned(32)))
 static uint32_t Min(uint32_t a, uint32_t b)
 {
   return (a < b) ? a : b;
+}
+
+static uint32_t test_buffer[TEST_WORDS] DTCM_SCRATCH;
+
+/* Runs for every record that goes through the HyperRAM, so it is optimised in
+ * the debug build too. Goes on from the sum of the records before. */
+__attribute__((optimize("O2")))
+static uint32_t Sum(uint32_t sum, const void *records, uint32_t count)
+{
+  const uint32_t *word = (const uint32_t *)records;
+
+  for (uint32_t n = count * (RECORD_BYTES / 4U); n != 0U; n--)
+  {
+    sum = ((sum << 1) | (sum >> 31)) + *word++;
+  }
+  return sum;
 }
 
 /* ---- trigger ----------------------------------------------------------- */
@@ -202,9 +263,18 @@ void CAN_Buffers_OnBusError(uint8_t channel_flag, uint32_t sequence)
   }
 }
 
+/* When the ring has been overwritten in the middle of a piece, the old rest of
+ * that piece has no checksum any more and is left out (up to 55 records). */
 static uint32_t Trigger_Records(void)
 {
-  return Min(trigger.total, CAN_BUFFERS_TRIGGER_RECORDS);
+  uint32_t newest = trigger.total % PIECE_RECORDS;
+
+  if (trigger.total <= CAN_BUFFERS_TRIGGER_RECORDS)
+  {
+    return trigger.total;
+  }
+  return CAN_BUFFERS_TRIGGER_RECORDS -
+         ((newest != 0U) ? (PIECE_RECORDS - newest) : 0U);
 }
 
 static uint32_t Trigger_Index(void)
@@ -321,13 +391,15 @@ static void Requests_Apply(void)
 
 /* Loses a batch. If an event record is among it, everything up to the next one
  * goes too: without the time in it the frames behind it could be dated wrong. */
-static uint32_t LoseRecords(CAN_CaptureReader reader)
+static uint32_t LoseRecords(CAN_CaptureReader reader, uint32_t lost[2])
 {
   uint32_t run = 0U;
   uint32_t frames = 0U;
   bool marker_lost = false;
   const CAN_SnifferFrame *record;
 
+  lost[0] = 0U;
+  lost[1] = 0U;
   for (uint32_t n = 0U;
        (record = CAN_CaptureBuffer_PeekRun(reader, &run)) != NULL; n++)
   {
@@ -339,9 +411,42 @@ static uint32_t LoseRecords(CAN_CaptureReader reader)
     }
     marker_lost = marker_lost || event;
     frames += event ? 0U : 1U;
+    /* The PC gets the echo of a frame it has sent in any case. */
+    if ((record->flags & (CAN_FRAME_FLAG_EVENT | CAN_FRAME_FLAG_TX)) == 0U)
+    {
+      lost[((record->flags & CAN_FRAME_FLAG_CHANNEL_2) != 0U) ? 1U : 0U]++;
+    }
     CAN_CaptureBuffer_Advance(reader, 1U);
   }
   return frames;
+}
+
+/* The PC gets to know when its reader is at this place of the stream. */
+static void Usb_Lost(const uint32_t lost[2], uint32_t at)
+{
+  for (uint32_t i = 0U; i < 2U; i++)
+  {
+    usb.lost_frames[i] += lost[i];
+    usb.loss[i] += lost[i];
+    if (lost[i] != 0U)
+    {
+      FaultLog_Add((i == 0U) ? PART_CAN_J5 : PART_CAN_J4, FAULT_FRAMES_LOST,
+                   ACTION_NONE, lost[i], LOST_IN_HYPERRAM);
+    }
+  }
+  if (!usb.loss_waits && ((lost[0] + lost[1]) != 0U))
+  {
+    usb.loss_waits = true;
+    usb.loss_at = at;
+  }
+}
+
+static void Usb_LoseRecords(void)
+{
+  uint32_t lost[2];
+
+  usb.lost += LoseRecords(CAN_READER_USB, lost);
+  Usb_Lost(lost, usb.write);
 }
 
 /* Only happens when copies fail or hang: keep receiving anyway. */
@@ -354,24 +459,23 @@ static void DropForStuckReaders(void)
 
   for (uint32_t i = 0U; i < 3U; i++)
   {
-    uint32_t lost;
+    uint32_t lost[2];
 
     if (CAN_CaptureBuffer_GetLag(readers[i]) < (READER_DROP_AT + 256U))
     {
       continue;
     }
-    lost = LoseRecords(readers[i]);
     if (readers[i] == CAN_READER_USB)
     {
-      usb.lost += lost;
+      Usb_LoseRecords();
     }
     else if (readers[i] == CAN_READER_SD)
     {
-      sd.lost += lost;
+      sd.lost += LoseRecords(readers[i], lost);
     }
     else
     {
-      trigger.lost += lost;
+      trigger.lost += LoseRecords(readers[i], lost);
       if ((trigger.state == CAN_TRIGGER_TRIGGERED) && !trigger.position_known)
       {
         trigger.position = trigger.total;
@@ -395,6 +499,16 @@ static bool StartFromQueue(OpType type, CAN_CaptureReader reader,
   op.sequence = CAN_CaptureBuffer_GetReadSequence(reader);
   op.size = count;
   op.type = type;
+  if (type != OP_SD_IN)
+  {
+    /* The recording: on from the records already in this piece. */
+    uint32_t position = trigger.total % CAN_BUFFERS_TRIGGER_RECORDS;
+
+    op.sum = Sum(((type == OP_TRIGGER_IN) &&
+                  ((position % PIECE_RECORDS) != 0U)) ?
+                     piece_sums[position / PIECE_RECORDS] : 0U,
+                 run, count);
+  }
   if (!HyperRAM_DMA_Write(address, run, count * RECORD_BYTES))
   {
     op.type = OP_NONE;
@@ -442,11 +556,11 @@ static bool StartUsbIn(void)
   {
     return false;
   }
-  if (space == 0U)
+  if ((space == 0U) || ((usb.blocks_in - usb.blocks_out) >= USB_BLOCKS))
   {
     if (lag >= READER_DROP_AT)
     {
-      usb.lost += LoseRecords(CAN_READER_USB);
+      Usb_LoseRecords();
     }
     return false;
   }
@@ -458,13 +572,16 @@ static bool StartUsbIn(void)
 static bool StartUsbOut(void)
 {
   uint32_t offset = usb.read % CAN_BUFFERS_USB_RECORDS;
-  uint32_t count = Min(Min(Usb_Used(), STAGE_RECORDS),
-                       CAN_BUFFERS_USB_RECORDS - offset);
+  uint32_t block = usb.blocks_out % USB_BLOCKS;
+  uint32_t count;
 
-  if ((count == 0U) || (usb.stage_size[usb.stage_fill] != 0U))
+  if ((Usb_Used() == 0U) || (usb.stage_size[usb.stage_fill] != 0U) ||
+      (usb.gap != 0U))
   {
     return false;
   }
+  count = usb_counts[block];
+  op.sum = usb_sums[block];
   op.size = count;
   op.type = OP_USB_OUT;
   if (!HyperRAM_DMA_Read(USB_BASE + (offset * RECORD_BYTES),
@@ -491,7 +608,7 @@ static bool StartTriggerIn(uint32_t now)
   trigger.last_copy = now;
   return StartFromQueue(OP_TRIGGER_IN, CAN_READER_TRIGGER,
                         TRIGGER_BASE + (offset * RECORD_BYTES),
-                        CAN_BUFFERS_TRIGGER_RECORDS - offset);
+                        PIECE_RECORDS - (offset % PIECE_RECORDS));
 }
 
 static bool StartSdIn(uint32_t now)
@@ -508,7 +625,9 @@ static bool StartSdIn(uint32_t now)
   {
     if (lag >= READER_DROP_AT)
     {
-      sd.lost += LoseRecords(CAN_READER_SD);
+      uint32_t lost[2];
+
+      sd.lost += LoseRecords(CAN_READER_SD, lost);
     }
     return false;
   }
@@ -553,9 +672,13 @@ static bool StartRead(void)
   }
   offset = ((trigger.total - Trigger_Records()) + request.read_index) %
            CAN_BUFFERS_TRIGGER_RECORDS;
-  op.size = Min(Min(CAN_BUFFERS_READ_RECORDS,
-                    Trigger_Records() - request.read_index),
-                CAN_BUFFERS_TRIGGER_RECORDS - offset);
+  /* The whole piece is read for its checksum, the PC gets its records from the
+   * wanted one on. */
+  op.skip = offset % PIECE_RECORDS;
+  offset -= op.skip;
+  op.size = Min(PIECE_RECORDS,
+                (Trigger_Records() - request.read_index) + op.skip);
+  op.sum = piece_sums[offset / PIECE_RECORDS];
   op.type = OP_READ;
   if (!HyperRAM_DMA_Read(TRIGGER_BASE + (offset * RECORD_BYTES),
                          read_buffer, op.size * RECORD_BYTES))
@@ -566,11 +689,123 @@ static bool StartRead(void)
   return true;
 }
 
+/* A small pattern goes into the HyperRAM and back every few seconds, so a dead
+ * memory is noticed before it is needed. */
+static uint32_t TestWord(uint32_t i)
+{
+  return (check.seed + i) * 0x9E3779B1U;
+}
+
+static bool StartCheckIn(uint32_t now)
+{
+  if (check.written || ((now - check.tick) < TEST_EVERY_MS))
+  {
+    return false;
+  }
+  check.tick = now;
+  check.seed += TEST_WORDS;
+  for (uint32_t i = 0U; i < TEST_WORDS; i++)
+  {
+    test_buffer[i] = TestWord(i);
+  }
+  op.type = OP_CHECK_IN;
+  if (!HyperRAM_DMA_Write(0U, test_buffer, sizeof(test_buffer)))
+  {
+    op.type = OP_NONE;
+    return false;
+  }
+  return true;
+}
+
+static bool StartCheckOut(void)
+{
+  if (!check.written)
+  {
+    return false;
+  }
+  op.type = OP_CHECK_OUT;
+  if (!HyperRAM_DMA_Read(0U, test_buffer, sizeof(test_buffer)))
+  {
+    op.type = OP_NONE;
+    return false;
+  }
+  return true;
+}
+
+static void FinishCheckOut(void)
+{
+  uint32_t wrong = 0U;
+
+  check.written = false;
+  for (uint32_t i = 0U; i < TEST_WORDS; i++)
+  {
+    wrong += (test_buffer[i] != TestWord(i)) ? 1U : 0U;
+  }
+  if (wrong != 0U)
+  {
+    check.errors++;
+    Health_HyperRamError(FAULT_MEMORY_TEST, wrong);
+  }
+}
+
+/* False: the same read must be done again, because the fault may be in the
+ * transfer and not in the memory. */
+static bool ReadIsFinal(const void *records, bool *good)
+{
+  *good = Sum(0U, records, op.size) == op.sum;
+  if (!*good && !read_again)
+  {
+    read_again = true;
+    return false;
+  }
+  read_again = false;
+  if (!*good)
+  {
+    check.damaged++;
+    Health_HyperRamError(FAULT_DATA_DAMAGED, op.size);
+  }
+  return true;
+}
+
+/* The records of a damaged block for the PC are dropped. Which frames they
+ * were is unknown, so both channels count them. */
+static void Usb_DropDamaged(void)
+{
+  uint32_t lost[2] = { op.size, op.size };
+
+  usb.lost += op.size;
+  Usb_Lost(lost, usb.read);
+  usb.gap_at = usb.read;
+  usb.gap = op.size;
+}
+
+/* The PC gets as many records as it expects, but none that look good. */
+static void MarkDamaged(void)
+{
+  CAN_EventRecord record;
+
+  (void)memset(&record, 0, sizeof(record));
+  record.type = CAN_EVENT_DAMAGED;
+  record.version = 2U;
+  record.flags = CAN_FRAME_FLAG_EVENT;
+  for (uint32_t i = 0U; i < op.size; i++)
+  {
+    (void)memcpy(&read_buffer[i * RECORD_BYTES], &record, sizeof(record));
+  }
+}
+
 static void Finish(void)
 {
   OpType type = op.type;
+  uint32_t copy_errors = HyperRAM_DMA_GetErrors();
+  bool good;
 
   op.type = OP_NONE;
+  if (copy_errors != check.copy_errors)
+  {
+    check.copy_errors = copy_errors;
+    Health_HyperRamError(FAULT_COPY_FAILED, copy_errors);
+  }
   if (!HyperRAM_DMA_LastOk())
   {
     /* Nothing was advanced yet, so the same copy is tried again. */
@@ -581,6 +816,9 @@ static void Finish(void)
   {
     case OP_USB_IN:
       CAN_CaptureBuffer_Advance(CAN_READER_USB, op.size);
+      usb_counts[usb.blocks_in % USB_BLOCKS] = (uint8_t)op.size;
+      usb_sums[usb.blocks_in % USB_BLOCKS] = op.sum;
+      usb.blocks_in++;
       usb.write += op.size;
       usb.spilled += op.size;
       if (Usb_Used() > usb.max)
@@ -590,6 +828,17 @@ static void Finish(void)
       break;
 
     case OP_USB_OUT:
+      if (!ReadIsFinal(stage[usb.stage_fill], &good))
+      {
+        break;
+      }
+      usb.blocks_out++;
+      if (!good)
+      {
+        Usb_DropDamaged();
+        usb.read += op.size;
+        break;
+      }
       usb.read += op.size;
       usb.stage_size[usb.stage_fill] = op.size;
       usb.stage_fill ^= 1U;
@@ -603,6 +852,8 @@ static void Finish(void)
         trigger.position = trigger.total + (trigger.sequence - op.sequence);
         trigger.position_known = true;
       }
+      piece_sums[(trigger.total % CAN_BUFFERS_TRIGGER_RECORDS) /
+                 PIECE_RECORDS] = op.sum;
       trigger.total += op.size;
       if ((trigger.state == CAN_TRIGGER_ARMED) &&
           (trigger.total >= (2U * CAN_BUFFERS_TRIGGER_RECORDS)))
@@ -630,11 +881,24 @@ static void Finish(void)
       break;
 
     case OP_READ:
-      if (request.read)
+      if (request.read && ReadIsFinal(read_buffer, &good))
       {
         request.read = false;
-        GS_USB_App_SendRecords(read_buffer, op.size * RECORD_BYTES);
+        if (!good)
+        {
+          MarkDamaged();
+        }
+        GS_USB_App_SendRecords(&read_buffer[op.skip * RECORD_BYTES],
+                               (op.size - op.skip) * RECORD_BYTES);
       }
+      break;
+
+    case OP_CHECK_IN:
+      check.written = true;
+      break;
+
+    case OP_CHECK_OUT:
+      FinishCheckOut();
       break;
 
     default:
@@ -652,14 +916,23 @@ static void FinishCopy(void)
   }
 }
 
+static bool waited;
+
+bool CAN_Buffers_Waited(void)
+{
+  return waited;
+}
+
 void CAN_Buffers_Service(void)
 {
   uint32_t now;
 
+  waited = false;
   if (op.type != OP_NONE)
   {
     if (HyperRAM_DMA_Busy())
     {
+      waited = true;
       return;
     }
     Finish();
@@ -682,6 +955,8 @@ void CAN_Buffers_Service(void)
       case OP_SD_IN:      (void)StartSdIn(now);       break;
       case OP_SD_OUT:     (void)StartSdOut();         break;
       case OP_READ:       (void)StartRead();          break;
+      case OP_CHECK_IN:   (void)StartCheckIn(now);    break;
+      case OP_CHECK_OUT:  (void)StartCheckOut();      break;
       default:            break;
     }
   }
@@ -724,6 +999,15 @@ void CAN_Buffers_UsbFlush(void)
   usb.stage_pos = 0U;
   usb.stage_size[0] = 0U;
   usb.stage_size[1] = 0U;
+  usb.blocks_in = 0U;
+  usb.blocks_out = 0U;
+  usb.taken = 0U;
+  usb.loss[0] = 0U;
+  usb.loss[1] = 0U;
+  usb.loss_waits = false;
+  usb.gap = 0U;
+  usb.find_marker = false;
+  read_again = false;
   if (usb.active)
   {
     CAN_CaptureBuffer_SetReader(CAN_READER_USB, true);
@@ -753,6 +1037,12 @@ const CAN_SnifferFrame *CAN_Buffers_UsbPeek(void)
     {
       return NULL;
     }
+    if ((usb.gap != 0U) && (!usb.spilling || (usb.taken == usb.gap_at)))
+    {
+      usb.taken += usb.gap;
+      usb.gap = 0U;
+      usb.find_marker = true;
+    }
     if (usb.spilling)
     {
       frame = (usb.stage_size[usb.stage_read] != 0U)
@@ -765,15 +1055,31 @@ const CAN_SnifferFrame *CAN_Buffers_UsbPeek(void)
       frame = CAN_CaptureBuffer_PeekRun(CAN_READER_USB, &count);
     }
 
-    if ((frame == NULL) || ((frame->flags & CAN_FRAME_FLAG_EVENT) == 0U))
+    if (frame == NULL)
     {
-      return frame;
+      return NULL;
     }
+    if ((frame->flags & CAN_FRAME_FLAG_EVENT) != 0U)
     {
       CAN_EventRecord event;
 
       (void)memcpy(&event, frame, sizeof(event));
       usb.marker_us = (uint32_t)event.time_us;
+      usb.find_marker = false;
+      return frame;
+    }
+    if (!usb.find_marker)
+    {
+      return frame;
+    }
+    if ((frame->flags & CAN_FRAME_FLAG_TX) == 0U)
+    {
+      uint32_t i =
+          ((frame->flags & CAN_FRAME_FLAG_CHANNEL_2) != 0U) ? 1U : 0U;
+
+      usb.lost++;
+      usb.lost_frames[i]++;
+      usb.loss[i]++;
     }
     CAN_Buffers_UsbRelease();
   }
@@ -786,6 +1092,11 @@ uint32_t CAN_Buffers_UsbTime(const CAN_SnifferFrame *frame)
                               usb.marker_us + CAN_SNIFFER_MARKER_US + 5000U);
 }
 
+uint32_t CAN_Buffers_UsbMarker(void)
+{
+  return usb.marker_us;
+}
+
 void CAN_Buffers_UsbRelease(void)
 {
   if (!usb.spilling)
@@ -795,12 +1106,40 @@ void CAN_Buffers_UsbRelease(void)
   }
 
   usb.stage_pos++;
+  usb.taken++;
   if (usb.stage_pos >= usb.stage_size[usb.stage_read])
   {
     usb.stage_size[usb.stage_read] = 0U;
     usb.stage_pos = 0U;
     usb.stage_read ^= 1U;
   }
+}
+
+bool CAN_Buffers_UsbTakeLoss(uint32_t lost[2])
+{
+  if (!usb.loss_waits || usb.find_marker || (usb.gap != 0U) ||
+      (usb.spilling && ((int32_t)(usb.taken - usb.loss_at) < 0)))
+  {
+    return false;
+  }
+  usb.loss_waits = false;
+  for (uint32_t i = 0U; i < 2U; i++)
+  {
+    lost[i] = usb.loss[i];
+    usb.loss[i] = 0U;
+  }
+  return true;
+}
+
+uint32_t CAN_Buffers_UsbLostFrames(uint8_t index)
+{
+  return usb.lost_frames[index];
+}
+
+void CAN_Buffers_GetChecks(uint32_t *damaged, uint32_t *test_errors)
+{
+  *damaged = check.damaged;
+  *test_errors = check.errors;
 }
 
 bool CAN_Buffers_UsbEmpty(void)

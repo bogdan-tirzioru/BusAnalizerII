@@ -9,11 +9,13 @@
 The same script runs on Windows and Linux, see README.md.
 """
 from .channel import Channel
+from .control import LogEntry, Status, Version, errors, restart, status, version
 from .database import Database
 from .devices import Device, devices, open
 from .ecu import EmulatedEcu
-from .errors import Ba2Error, NotAcknowledged, NotReceived
+from .errors import Ba2Error, FramesLost, NotAcknowledged, NotReceived
 from .frame import Frame
 
 __all__ = ["Ba2Error", "Channel", "Database", "Device", "EmulatedEcu", "Frame",
-           "NotAcknowledged", "NotReceived", "devices", "open"]
+           "FramesLost", "LogEntry", "NotAcknowledged", "NotReceived", "Status", "Version",
+           "devices", "errors", "open", "restart", "status", "version"]

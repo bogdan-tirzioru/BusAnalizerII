@@ -1,6 +1,7 @@
 """The SocketCAN way: settings with a pretended /sys and `ip`, frames on vcan0."""
 import json
 import os
+import shutil
 import socket
 import stat
 import struct
@@ -71,6 +72,7 @@ def pc(tmp_path, monkeypatch):
         recv = staticmethod(lambda timeout: None)
         shutdown = staticmethod(lambda: None)
     opened = []
+    monkeypatch.setattr(linux, "_count_lost_frames", lambda bus: None)
     monkeypatch.setattr(can, "Bus", lambda **k: opened.append(k) or Bus)
 
     class Pc:
@@ -101,7 +103,7 @@ def test_sets_the_bit_rate(pc):
         assert pc.commands() == [
             "link set dev can2 down",
             "link set dev can2 type can bitrate 1000000 sample-point 0.875 sjw 10 dbitrate 5000000 "
-            "dsample-point 0.813 dsjw 3 fd on listen-only off",
+            "dsample-point 0.813 dsjw 3 fd on listen-only off berr-reporting on",
             "link set dev can2 up"]
     assert pc.commands()[3:] == ["link set dev can2 down"]
     assert pc.buses == [{"interface": "socketcan", "channel": "can2", "fd": True,
@@ -130,6 +132,15 @@ def test_other_programs_are_not_cut_off(pc):
     assert pc.commands()[-1] == "link set dev can3 up"
     ba2.open("J5").close()                  # nobody else here
     assert pc.commands()[-1] == "link set dev can2 down"
+
+
+def test_ba2_is_gone_at_the_end(pc, monkeypatch):
+    j4, j5 = ba2.open("J4"), ba2.open("J5")
+    monkeypatch.setenv("FAKE_IP_FAILS", "1")
+    with pytest.raises(Ba2Error, match="can't set the bit rate"):
+        j5.close()                      # it is there, so this is another fault
+    shutil.rmtree(os.path.join(linux.SYS_NET, "can3"))
+    j4.close()
 
 
 def test_says_what_to_do_without_rights(pc, monkeypatch):
@@ -184,7 +195,24 @@ def test_the_time_of_ba2_counts():
         return [(socket.SOL_SOCKET, linux.SO_TIMESTAMPNS, struct.pack("@2l", *time))]
     assert linux._exact_time(both(100, 7, 0, 0, 99, 5000)) == one(99, 5000)
     assert linux._exact_time(both(100, 7, 0, 0, 0, 0)) == one(100, 7)
+    assert linux._exact_time(one(100, 7)) == one(100, 7)
     assert linux._exact_time([]) == []
+
+
+@pytest.mark.skipif(not os.path.exists("/sys/class/net/vcan0"), reason="needs vcan0")
+def test_frames_that_linux_drops_are_counted():
+    with can.Bus(interface="socketcan", channel="vcan0") as sender, \
+            can.Bus(interface="socketcan", channel="vcan0") as bus:
+        linux._count_lost_frames(bus)
+        bus.socket.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 20_000)
+        for n in range(1000):
+            sender.send(can.Message(arbitration_id=n, is_extended_id=False), timeout=1)
+        got = lost = 0
+        while bus.recv(0.1):
+            got, lost = got + 1, lost + bus.take_lost()
+        assert 0 < got < 1000 and lost == 0      # those that fitted came before the gap
+        sender.send(can.Message(arbitration_id=1), timeout=1)
+        assert bus.recv(1) and got + bus.take_lost() == 1000 and bus.take_lost() == 0
 
 
 @pytest.mark.skipif(not os.path.exists("/sys/class/net/vcan0"), reason="needs vcan0")
@@ -195,6 +223,7 @@ def test_real_socketcan(exact):
 
     def channel(name):
         bus = can.Bus(interface="socketcan", channel="vcan0", fd=True, receive_own_messages=True)
+        linux._count_lost_frames(bus)
         if exact:       # vcan0 has no times of its own, so those of Linux must come
             linux._use_exact_times(bus)
         return Channel(bus, name, fd=True)

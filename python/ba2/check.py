@@ -10,7 +10,7 @@ from dataclasses import asdict, dataclass, field
 
 from .channel import Channel
 from .devices import open
-from .errors import NotAcknowledged
+from .errors import FramesLost, NotAcknowledged
 from .frame import FD_LENGTHS, Frame
 
 # The order in which sending is brought up (docs/FEATURE_LIST.md, step 1).
@@ -30,6 +30,7 @@ class Result:
     frames: int
     seconds: float
     problems: list[str] = field(default_factory=list)
+    notes: list[str] = field(default_factory=list)      # not a failure
     # Largest difference between the times of J4 and J5, None = not measured by BA2
     time_error_us: float | None = None
 
@@ -47,7 +48,8 @@ class Result:
                f"in {self.seconds:.1f} s"
         if self.time_error_us is not None:
             text += f", times of J4 and J5 within {self.time_error_us:.1f} us"
-        return "\n".join([text, *(f"     {p}" for p in self.problems)])
+        return "\n".join([text, *(f"     {p}" for p in self.problems),
+                          *(f"     note: {n}" for n in self.notes)])
 
 
 def make_frames(sender: str, count: int, fd: bool) -> list[Frame]:
@@ -89,7 +91,10 @@ def _receive(channel: Channel, count: int) -> list[Frame]:
     # The last one ends the wait early. Anything after it is too much; a node that
     # never stops sending must not keep the check waiting.
     while len(out) < count + TOO_MANY:
-        frame = channel.receive(1.0 if len(out) < count else 0.1)
+        try:
+            frame = channel.receive(1.0 if len(out) < count else 0.1)
+        except FramesLost:           # _run() tells it
+            continue
         if frame is None:
             break
         out.append(frame)
@@ -97,9 +102,13 @@ def _receive(channel: Channel, count: int) -> list[Frame]:
 
 
 def _run(channels: dict[str, Channel], senders: tuple[str, ...], count: int, fd: bool
-         ) -> tuple[float, list[str], float | None]:
+         ) -> tuple[float, list[str], list[str], float | None]:
     frames = {name: make_frames(name, count, fd) for name in senders}
     problems = []
+    notes = []
+    lost = {name: c.lost for name, c in channels.items()}
+    bus_errors = {name: c.bus_errors for name, c in channels.items()}
+    states = {name: c.states.copy() for name, c in channels.items()}
     sent: dict[str, list[Frame]] = {}
     errors = []
     for c in channels.values():
@@ -122,12 +131,19 @@ def _run(channels: dict[str, Channel], senders: tuple[str, ...], count: int, fd:
         if other in sent and not wrong and all(c.exact_times for c in channels.values()):
             errors += [abs(a.timestamp - b.timestamp) * 1e6
                        for a, b in zip(sent[other], received, strict=True)]
-        if channel.error_frames:
-            problems.append(f"{name}: {channel.error_frames} error frames")
+        if channel.lost > lost[name]:
+            problems.append(f"{name}: BA2 lost {channel.lost - lost[name]} frames")
+        for state in ("passive", "bus-off"):
+            if channel.states[state] > states[name][state]:
+                problems.append(f"{name}: got into the bus state {state}, last bus error: "
+                                f"{channel.last_bus_error or 'unknown'}")
+        if channel.bus_errors > bus_errors[name]:       # the frames were repeated
+            notes.append(f"{name}: {channel.bus_errors - bus_errors[name]} bus errors, the last "
+                         f"a {channel.last_bus_error}")
     error = round(max(errors), 1) if errors else None
     if error is not None and error > MAX_TIME_ERROR_US:
         problems.append(f"J4 and J5 give the same frame times that differ by {error} us")
-    return seconds, problems, error
+    return seconds, problems, notes, error
 
 
 def check(frames: int = 500, bit_rates=BIT_RATES, **options) -> Iterator[Result]:
@@ -138,7 +154,7 @@ def check(frames: int = 500, bit_rates=BIT_RATES, **options) -> Iterator[Result]
         with open("J4", **settings) as j4, open("J5", **settings) as j5:
             for direction, senders in (("J4 to J5", ("J4",)), ("J5 to J4", ("J5",)),
                                        ("both at once", ("J4", "J5"))):
-                seconds, problems, time_error = _run({"J4": j4, "J5": j5}, senders, frames,
+                seconds, problems, notes, time_error = _run({"J4": j4, "J5": j5}, senders, frames,
                                                      data_bitrate is not None)
                 yield Result(bitrate, data_bitrate, direction, frames * len(senders),
-                             round(seconds, 3), problems, time_error)
+                             round(seconds, 3), problems, notes, time_error)

@@ -41,7 +41,8 @@ STATES = ("off", "armed", "triggered", "done")
 CAUSES = {0: "forced", 1: "bus error", 2: "ID"}
 SD_STATES = ("idle", "no card", "ready", "logging", "error")
 EXT, RTR, FD, BRS, ESI, CH2, EVENT = 1, 2, 4, 8, 16, 32, 128
-EV_TIME, EV_BUS_ERROR, EV_FORCED, EV_FILE = 1, 2, 3, 4
+EV_TIME, EV_BUS_ERROR, EV_FORCED, EV_FILE, EV_STATE, EV_DAMAGED = 1, 2, 3, 4, 5, 6
+BUS_STATES = ("active", "warning", "passive", "bus-off", "stopped")
 LENGTHS = (0, 1, 2, 3, 4, 5, 6, 7, 8, 12, 16, 20, 24, 32, 48, 64)
 LEC = ("none", "stuff", "form", "acknowledge", "bit 1", "bit 0", "CRC", "no change")
 
@@ -210,20 +211,30 @@ def decode(raw):
     at most a few ms older and 20 ms newer than the marker in front of it."""
     records = [raw[o:o + RECORD] for o in range(0, len(raw) - RECORD + 1, RECORD)]
     base = None
-    for r in records:     # frames in front of the first marker use that one
-        if r[7] & EVENT:
-            base = struct.unpack_from("<Q", r, 8)[0]
-            break
-    for r in records:
+
+    def next_marker(start):
+        return next((struct.unpack_from("<Q", r, 8)[0] for r in records[start:]
+                     if r[7] & EVENT and r[0] != EV_DAMAGED), None)
+
+    base = next_marker(0)     # frames in front of the first marker use that one
+    for n, r in enumerate(records):
         rec = Record()
         rec.id, stamp, dlc, rec.flags = struct.unpack_from("<IHBB", r)
         rec.channel = 0 if rec.flags & CH2 else 1
         rec.event = None
         if rec.flags & EVENT:
-            base = struct.unpack_from("<Q", r, 8)[0]
-            rec.kind, rec.time_us, rec.length, rec.data = rec.id, base, 0, b""
+            if rec.id != EV_DAMAGED:
+                base = struct.unpack_from("<Q", r, 8)[0]
+            elif n + 1 == len(records) or records[n + 1][0] != EV_DAMAGED \
+                    or not records[n + 1][7] & EVENT:
+                base = next_marker(n + 1) or base      # a marker may be among the lost ones
+            rec.kind, rec.time_us, rec.length, rec.data = rec.id, base or 0, 0, b""
             rec.event = dict(zip(("dropped", "fifo_j5", "fifo_j4", "psr", "ecr", "count",
                                   "nominal", "data"), struct.unpack_from("<8I", r, 16)))
+            # Behind them since version 2 of the record (can_buffers.h).
+            if dlc >= 2:
+                rec.event.update(zip(("lost_j5", "lost_j4", "state_j5", "state_j4"),
+                                     struct.unpack_from("<2I2B", r, 48)))
         else:
             rec.kind = 0
             rec.length = LENGTHS[dlc & 15] if rec.flags & FD else min(dlc, 8)
@@ -248,7 +259,12 @@ def candump_line(r):
 
 def event_text(r, trigger=False):
     name = {EV_BUS_ERROR: f"bus error on {'J4' if r.channel == 0 else 'J5'}",
-            EV_FORCED: "forced trigger", EV_FILE: "start of file"}.get(r.kind)
+            EV_FORCED: "forced trigger", EV_FILE: "start of file",
+            EV_DAMAGED: "a record that was damaged in the HyperRAM"}.get(r.kind)
+    if r.kind == EV_STATE:
+        name = ", ".join(f"{c}: bus {BUS_STATES[min(r.event[f'state_{c.lower()}'], 4)]}, "
+                         f"{r.event[f'lost_{c.lower()}']} frames lost since power-up"
+                         for c in ("J4", "J5"))
     if r.kind == 0:
         name = f"frame {candump_line(r).split(' ', 1)[1]}"
     elif name is None:
@@ -262,15 +278,16 @@ def event_text(r, trigger=False):
 
 
 def write_log(raw, path, trigger_index=None):
-    frames, events, last = 0, [], None
+    frames, damaged, events, last = 0, 0, [], None
     with open(path, "w", encoding="ascii") as f:
         for n, r in enumerate(decode(raw)):
             if r.kind == 0:
                 f.write(candump_line(r) + "\n")
                 frames += 1
-            if n == trigger_index or r.kind not in (0, EV_TIME):
+            damaged += r.kind == EV_DAMAGED
+            if n == trigger_index or r.kind not in (0, EV_TIME, EV_DAMAGED):
                 events.append(event_text(r, n == trigger_index))
-            if r.event:
+            if r.event and r.kind != EV_DAMAGED:
                 last = r.event
     with open(path + ".events.txt", "w", encoding="ascii") as f:
         f.write("".join(e + "\n" for e in events))
@@ -279,6 +296,8 @@ def write_log(raw, path, trigger_index=None):
     if len(events) > 20:
         print(f"... {len(events) - 20} more in {path}.events.txt")
     print(f"{frames} frames written to {path}")
+    if damaged:
+        print(f"WARNING: {damaged} records were damaged in the HyperRAM and are missing")
     if last and (last["dropped"] or last["fifo_j4"] or last["fifo_j5"]):
         print(f"BA2 lost frames before the recording: {last['dropped']} in its queue, "
               f"{last['fifo_j4']} / {last['fifo_j5']} FIFO overflows on J4 / J5 "

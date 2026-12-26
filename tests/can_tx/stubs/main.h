@@ -22,6 +22,7 @@ extern "C++" {
 #define BA2_HYPERRAM_SIZE_BYTES (16U * 1024U * 1024U)
 #define BA2_TRIGGER_AT_BOOT 1
 #define BA2_TEST_USB_STALL_MS 0
+#define BA2_PRODUCTION 0
 #define BA2_CAN_NOMINAL_BITRATE 1000000U
 #define BA2_CAN_DATA_BITRATE 5000000U
 #define BA2_CAN_DATA_5M_SEG1 12U
@@ -56,6 +57,16 @@ extern Timer sim_tim3;
 #define TIM_EGR_UG 1U
 #define TIM_CR1_CEN 1U
 
+void SimFdcanReset(void);
+#define __HAL_RCC_FDCAN_FORCE_RESET() SimFdcanReset()
+#define __HAL_RCC_FDCAN_RELEASE_RESET() ((void)0)
+struct GPIO_TypeDef { uint32_t IDR; };
+extern GPIO_TypeDef sim_gpio;        /* receive lines of both channels */
+#define GPIOF (&sim_gpio)
+#define GPIOD (&sim_gpio)
+#define GPIO_PIN_0 1U
+#define GPIO_PIN_6 64U
+
 /* ---- FDCAN ---- */
 struct SimCan;
 struct Reg
@@ -73,8 +84,23 @@ struct FDCAN_GlobalTypeDef { Reg RXF0S, RXF0A, TXEFS, TXBCR, TXBRP, CCCR, IR, PS
 #define FDCAN_TXEFS_EFFL_Pos 0U
 #define FDCAN_CCCR_INIT 1U
 #define FDCAN_IR_RF0L (1U << 3)
+#define FDCAN_IR_EP (1U << 23)
+#define FDCAN_IR_EW (1U << 24)
+#define FDCAN_IR_BO (1U << 25)
 #define FDCAN_IR_PEA (1U << 27)
 #define FDCAN_IR_PED (1U << 28)
+#define FDCAN_PSR_LEC 7U
+#define FDCAN_PSR_LEC_Pos 0U
+#define FDCAN_PSR_EP (1U << 5)
+#define FDCAN_PSR_EW (1U << 6)
+#define FDCAN_PSR_BO (1U << 7)
+#define FDCAN_PSR_DLEC 0x700U
+#define FDCAN_PSR_DLEC_Pos 8U
+#define FDCAN_ECR_TEC 0xFFU
+#define FDCAN_ECR_TEC_Pos 0U
+#define FDCAN_ECR_REC 0x7F00U
+#define FDCAN_ECR_REC_Pos 8U
+#define FDCAN_ECR_RP 0x8000U
 #define FDCAN_ECR_CEL 0xFF0000U
 #define FDCAN_ECR_CEL_Pos 16U
 enum { FDCAN_FRAME_CLASSIC = 0, FDCAN_FRAME_FD_BRS = 0x300 };
@@ -154,6 +180,13 @@ static inline HAL_StatusTypeDef HAL_FDCAN_EnableTimestampCounter(FDCAN_HandleTyp
 #define USB_REQ_GET_INTERFACE 10U
 #define USB_REQ_SET_INTERFACE 11U
 #define USBD_memset memset
+struct USB_OTG_DeviceTypeDef { uint32_t DSTS; };
+struct SimUsb { uint32_t start_of_frame; };
+struct PCD_HandleTypeDef { uintptr_t Instance; };
+#define USB_OTG_DEVICE_BASE 0U
+#define USB_OTG_DSTS_FNSOF 0x3FFF00U
+HAL_StatusTypeDef HAL_PCD_DevConnect(PCD_HandleTypeDef *);
+HAL_StatusTypeDef HAL_PCD_DevDisconnect(PCD_HandleTypeDef *);
 enum { USBD_STATE_DEFAULT = 1, USBD_STATE_CONFIGURED = 3 };
 enum { USBD_SPEED_HIGH = 0, USBD_SPEED_FULL = 1, USBD_EP_TYPE_BULK = 2 };
 typedef enum { USBD_OK = 0, USBD_BUSY, USBD_FAIL = 3 } USBD_StatusTypeDef;

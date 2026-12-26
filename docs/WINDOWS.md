@@ -4,7 +4,7 @@ State: 2026-12-26. Passed on Windows 11 with the board: `station.py` (sending an
 receiving at all four bit rates, signals by name, the smoke suite) and the suites
 `load` and `bitrates`, no frame lost; trigger recordings, also beside a CAN program.
 Python needed at most 17% of one processor core in the suites. The Jenkins job
-hasn't run yet.
+`BA2-station` passed on Windows and on Linux.
 
 ## Use it
 

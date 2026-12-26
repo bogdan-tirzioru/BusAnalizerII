@@ -173,9 +173,9 @@ Not covered, because the hardware or firmware can't do it:
 | CAN case | Why |
 | --- | --- |
 | BA2 sending and acknowledging | not in the suites, see the `can_tx` profile. Sending while the generator sends too is not covered yet |
-| Error frames shown in Linux | BA2 counts bus errors but doesn't pass error frames on |
+| Error frames shown in Linux | checked by hand on 2026-12-26, see [HEALTH.md](../docs/HEALTH.md) |
 | Short circuits, broken wires, wrong termination | needs a fixture on the bus |
-| Exact time stamps | BA2 sends none yet; Linux stamps frames on arrival |
+| Exact time stamps | checked by `ba2 check`, see [FRAME_TIMES.md](../docs/FRAME_TIMES.md) |
 | Bit timing tolerance, sample point limits, data rates other than 1, 2, 4, 5M | the generator's bit timings are fixed |
 
 A scenario is a name and generator commands, so a new test needs no code:
@@ -264,7 +264,8 @@ added to `HIL_PROFILE` in the Jenkinsfile.
 `hil/station.py` tests the BA2 that is connected to a PC, on either system: it is
 found, sends at all bit rates, handles signals by name, and receives the frames of
 the generator (`can_suite.py`). It doesn't flash. `Jenkinsfile.station` runs it as
-a Jenkins job. Setup: [docs/WINDOWS.md](../docs/WINDOWS.md).
+a Jenkins job. It prints BA2's firmware version, and fails when BA2's own error log
+has a new line after a part or BA2 has restarted. Setup: [docs/WINDOWS.md](../docs/WINDOWS.md).
 
 `python3 hil/winusb_desc.py` (with pyusb) reads the USB description for Windows
 from a connected BA2 and checks it, also under Linux.

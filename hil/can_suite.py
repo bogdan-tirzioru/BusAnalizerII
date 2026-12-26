@@ -364,7 +364,8 @@ def bus_settings(plan):
         bus += ["dsjw", "3" if plan.dbitrate == 5000000 else "4",
                 "dbitrate", str(plan.dbitrate), "dsample-point",
                 DATA_SAMPLE_POINT.get(plan.dbitrate, "0.8")]
-    return bus + ["fd", "on" if plan.fd else "off", "listen-only", "on"]
+    return bus + ["fd", "on" if plan.fd else "off", "listen-only", "on",
+                  "berr-reporting", "off"]        # python/ba2 switches it on
 
 
 class BusErrors:

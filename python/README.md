@@ -58,6 +58,7 @@ BA2_INTERFACE=virtual pytest python/examples           # Windows: set BA2_INTERF
 | `listen_only` | `True`: BA2 stays silent. Otherwise it acknowledges the frames of the others, so **all bit rates must be right, or it disturbs the bus** |
 | `database` | DBC or ARXML file, or a list of files of the same bus |
 | `serial` | which BA2, if several are connected. `ba2.devices()` lists them |
+| `allow_loss` | `True`: frames that BA2 or the PC lost are only counted. Otherwise they fail the test with `FramesLost` |
 | `wait` | seconds to wait for BA2 to appear, for example after a reset |
 | `interface` | `"virtual"` = without a board. `"usb"` = the Windows way on Linux |
 
@@ -72,6 +73,11 @@ On the open channel:
 | `receive(timeout)` | The next frame, or `None` |
 | `collect(seconds)` | All frames from now on, for this long |
 | `clear()` | Drops the frames received so far |
+| `load(seconds)` | How full the bus is: 0.0 = quiet, 1.0 = no pause between frames |
+| `lost`, `bus_errors`, `state` | Frames that BA2 lost, errors on the bus, and `active`, `warning`, `passive` or `bus-off` |
+
+`ba2.version()`, `ba2.status()`, `ba2.errors()` and `ba2.restart()` ask BA2 itself, see
+[docs/HEALTH.md](../docs/HEALTH.md).
 
 A frame has `id`, `data`, `extended`, `fd`, `brs`, `remote`, `timestamp`, and with a
 database `name` and `signals`.
@@ -133,8 +139,7 @@ with ba2.EmulatedEcu("network.dbc", data_bitrate=2_000_000) as ecu:
   needed at the end.
 
 [examples/test_emulated_ecu.py](examples/test_emulated_ecu.py) tests all of it with both
-boards. It passed on Windows on 2026-12-26: three runs with 52 tests each, none failed. It has not
-run on Linux with the boards yet. With BA2's exact times an answer that was set to 20 ms comes 20.1 to
+boards. It passed on Windows (three runs with 52 tests each, none failed) and on Linux on 2026-12-26. With BA2's exact times an answer that was set to 20 ms comes 20.1 to
 20.3 ms after the start of the request. With older firmware the times come from the PC, which saw it
 after 11 to 31 ms. `ba2 ecu status` sends a single command to BA1.
 
@@ -146,6 +151,8 @@ ba2 send J4 123 11223344
 ba2 send J4 EngineData EngineSpeed=3000 -d network.dbc --answer EngineStatus
 ba2 receive J5 --seconds 5 -d network.arxml
 ba2 check
+ba2 load J4 --bitrate 500k
+ba2 version          # also: status, errors, restart
 ```
 
 `ba2 check` sends all kinds of frames from J4 to J5, back, and both at once, at
@@ -157,8 +164,7 @@ setup problem. `ba2 receive` only listens, unless `--acknowledge` is given.
 
 ## Limits
 
-- Bus errors, bus-off and frames that BA2 lost are not reported to the PC yet
-  (F8, F9).
+- Bus errors, bus-off and lost frames are reported by firmware 0.2.0 or later.
 - Not included yet: cyclic messages (F3), container messages (F33), checksums and
   counters (F21), BLF files (F7).
 - `interface="usb"` on Linux takes BA2 away from the Linux driver. `can0` and `can1`

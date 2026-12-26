@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Write the firmware switches of one build to a header that main.h includes.
+# Write the firmware switches of one build, and the git commit it is made from,
+# to a header that main.h includes.
 #
 #   FIRMWARE_DEFINES=$'NAME=VALUE\n...' HIL_PROFILE=<profile> \
 #     write_build_config.sh <header>
@@ -17,11 +18,17 @@ if [[ "${HIL_PROFILE:-}" == can_tx && "$defines" != *BA2_ENABLE_CAN_TX=* ]]; the
 fi
 
 rm -f "$header"
-[[ -n "$defines" ]] || { echo "Firmware switches: defaults from main.h"; exit 0; }
+root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+commit="$(git -C "$root" rev-parse --short=12 HEAD 2>/dev/null || echo unknown)"
+modified=0
+if ! git -C "$root" diff --quiet HEAD -- firmBoard735 2>/dev/null; then modified=1; fi
 
 {
   echo "/* Written by hil/write_build_config.sh for one build. */"
+  echo "#define BA2_GIT_COMMIT \"$commit\""
+  echo "#define BA2_GIT_MODIFIED $modified"
   while IFS= read -r line; do
+    [[ -n "$line" ]] || continue
     if [[ ! "$line" =~ ^([A-Za-z_][A-Za-z0-9_]*)=([A-Za-z0-9_]+)$ ]]; then
       echo "ERROR: bad FIRMWARE_DEFINES line: $line (need NAME=VALUE)" >&2
       exit 2

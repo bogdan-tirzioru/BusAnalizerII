@@ -89,7 +89,7 @@ class Timing:
                     and have.get("brp") == want.prescaler and have.get("sjw") == want.jump
                     and have.get("phase_seg2") == want.after)
 
-        modes = set(info.get("ctrlmode") or ()) - {"TDC-AUTO"}
+        modes = set(info.get("ctrlmode") or ()) - {"TDC-AUTO", "BERR-REPORTING"}
         wanted = {"FD"} if self.fd else set()
         if listen_only:
             wanted.add("LISTEN-ONLY")

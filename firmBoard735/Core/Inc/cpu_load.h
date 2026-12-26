@@ -1,6 +1,7 @@
 #ifndef CPU_LOAD_H
 #define CPU_LOAD_H
 
+#include <stdbool.h>
 #include <stdint.h>
 
 /*
@@ -9,6 +10,8 @@
  * The loop never sleeps, so "busy" is everything beyond bare polling: the
  * shortest pass of each window is taken as the cost of one empty pass, and
  *   idle = passes * shortest pass,  load = (window - idle) / window.
+ * A pass that found a HyperRAM copy running does less than an empty one, so
+ * those passes have a shortest pass of their own.
  * Interrupt time lengthens the pass it lands in, so it counts as busy.
  * If no pass of a window was empty (loop saturated), the load reads too low;
  * compare "min" with an idle window to detect that.
@@ -23,8 +26,8 @@ typedef struct
 } CPU_LoadStats;
 
 void CPU_Load_Start(void);
-/* Call once per main loop pass. */
-void CPU_Load_LoopTick(void);
+/* Call once per main loop pass. waited: a HyperRAM copy was running. */
+void CPU_Load_LoopTick(bool waited);
 /* Call at least every 8 s (CYCCNT wraps at 528 MHz). */
 void CPU_Load_SnapshotAndReset(CPU_LoadStats *stats);
 

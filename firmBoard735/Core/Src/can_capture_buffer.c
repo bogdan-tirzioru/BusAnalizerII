@@ -16,6 +16,7 @@ static bool reader_active[CAN_READER_COUNT] = { true, false, false };
 #define read_sequence (read_sequences[CAN_READER_USB])
 static volatile uint32_t dropped_frames;
 static uint32_t high_watermark;
+static uint32_t most;
 
 static uint32_t CAN_CaptureBuffer_GetMaxLag(void)
 {
@@ -98,6 +99,10 @@ void CAN_CaptureBuffer_CommitPush(void)
   if (count > high_watermark)
   {
     high_watermark = count;
+    if (count > most)
+    {
+      most = count;
+    }
   }
 }
 
@@ -201,4 +206,9 @@ uint32_t CAN_CaptureBuffer_GetAndResetHighWater(void)
 
   high_watermark = CAN_CaptureBuffer_GetCount();
   return high_water;
+}
+
+uint32_t CAN_CaptureBuffer_GetMost(void)
+{
+  return most;
 }

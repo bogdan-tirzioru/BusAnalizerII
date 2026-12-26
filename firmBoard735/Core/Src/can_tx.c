@@ -4,6 +4,7 @@
 
 #include "can_buffers.h"
 #include "can_sniffer.h"
+#include "health.h"
 
 #include <stddef.h>
 #include <string.h>
@@ -12,6 +13,8 @@
 #define ALL_TX_BUFFERS ((1UL << CAN_TX_HW_ELEMENTS) - 1UL)
 /* Longest wait for a frame that is on the bus while the channel is stopped. */
 #define STOP_WAIT_MS   3U
+/* A frame that waits for longer goes into the error log. */
+#define NOT_SENT_MS    1000U
 
 _Static_assert((CAN_TX_RING_SIZE & RING_MASK) == 0U, "ring size: power of two");
 
@@ -53,6 +56,9 @@ typedef struct
   uint32_t sent;
   volatile uint32_t rejected;
   uint32_t bus_off_count;
+  uint32_t progress_tick;          /* last time a frame went out    */
+  uint32_t progress_done;
+  bool not_sent_logged;
 } TxChannel;
 
 static TxChannel tx[CAN_SNIFFER_CHANNEL_COUNT];
@@ -207,6 +213,31 @@ static bool LoadFrame(TxChannel *ch, const CAN_SnifferFrame *frame)
                                        frame->data) == HAL_OK;
 }
 
+static FaultLog_Part Part(const TxChannel *ch)
+{
+  return ((ch - tx) == (int32_t)(CAN_SNIFFER_CHANNEL_2 - CAN_SNIFFER_CHANNEL_1))
+      ? PART_CAN_J4 : PART_CAN_J5;
+}
+
+/* Usually nobody is there to acknowledge. The frame stays in the controller,
+ * which goes on trying; the PC and the log get to know. */
+static void CheckProgress(TxChannel *ch)
+{
+  uint32_t now = HAL_GetTick();
+
+  if ((ch->loaded == 0U) || (ch->done != ch->progress_done))
+  {
+    ch->progress_done = ch->done;
+    ch->progress_tick = now;
+    ch->not_sent_logged = false;
+  }
+  else if (!ch->not_sent_logged && ((now - ch->progress_tick) >= NOT_SENT_MS))
+  {
+    ch->not_sent_logged = true;
+    FaultLog_Add(Part(ch), FAULT_NOT_SENT, ACTION_NONE, ch->head - ch->done, 0U);
+  }
+}
+
 /* Bus-off: after 32 failed attempts in a row the FDCAN leaves the bus and sets
  * CCCR.INIT. Join again after a pause. Frames without a transmit event have
  * not been on the bus, so they are sent again, in the same order. */
@@ -223,6 +254,8 @@ static bool HandleBusOff(TxChannel *ch)
     ch->bus_off = true;
     ch->bus_off_tick = now;
     ch->bus_off_count++;
+    FaultLog_Add(Part(ch), FAULT_BUS_OFF, ACTION_PART_RESTARTED,
+                 ch->bus_off_count, 0U);
     return true;
   }
   if (((now - ch->bus_off_tick) < CAN_TX_BUSOFF_MS) || ch->have_event ||
@@ -256,6 +289,11 @@ void CAN_Tx_Service(uint8_t channel)
 {
   TxChannel *ch = GetChannel(channel);
 
+  if (Health_IsRestarting())
+  {
+    return;   /* the controller leaves the bus, that is no bus-off */
+  }
+  CheckProgress(ch);
   if ((ch->hfdcan != NULL) && HandleBusOff(ch))
   {
     return;
@@ -278,7 +316,7 @@ void CAN_Tx_Service(uint8_t channel)
     {
       /* Rejected before a bus-off. */
     }
-    else if ((age > 0) || (ch->hfdcan == NULL) ||
+    else if ((age > 0) || (ch->hfdcan == NULL) || !Health_SendingAllowed() ||
              (((entry->echo.frame.flags & CAN_FRAME_FLAG_FD) != 0U) &&
               (ch->hfdcan->Init.FrameFormat != FDCAN_FRAME_FD_BRS)))
     {

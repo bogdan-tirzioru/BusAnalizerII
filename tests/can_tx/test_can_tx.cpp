@@ -12,6 +12,8 @@
 #include "can_tx.h"
 #include "gs_usb_app.h"
 #include "gs_usb_stats.h"
+#include "ba2_clock.h"
+#include "health.h"
 #include "hyperram_dma.h"
 #include "sd_logger.h"
 #include "usbd_gs_usb.h"
@@ -44,6 +46,34 @@ void Error_Handler(void) { printf("FAIL Error_Handler\n"); exit(1); }
 void Console_Printf(const char *f, ...)
 { if (verbose) { va_list a; va_start(a, f); printf("    "); vprintf(f, a); va_end(a); } }
 bool Console_Flush(void) { return true; }
+
+/* Stand-ins for health.c, fault_log.c and ba2_clock.c. */
+GPIO_TypeDef sim_gpio = { 0xFFFFFFFFU };
+static uint32_t faults[PARTS][FAULTS], restart_reason;
+static bool sending_allowed = true;
+static Clock_Setting clock_setting;
+/* Register addresses have 32 bits. */
+static USB_OTG_DeviceTypeDef &sim_usb = *(USB_OTG_DeviceTypeDef *)mmap(
+    nullptr, 4096, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_32BIT, -1, 0);
+PCD_HandleTypeDef hpcd_USB_OTG_HS = { (uintptr_t)&sim_usb };
+HAL_StatusTypeDef HAL_PCD_DevConnect(PCD_HandleTypeDef *) { return HAL_OK; }
+HAL_StatusTypeDef HAL_PCD_DevDisconnect(PCD_HandleTypeDef *) { return HAL_OK; }
+struct Stopped { FaultLog_Part part; };
+void FaultLog_PartFailed(FaultLog_Part part, FaultLog_Fault) { throw Stopped{ part }; }
+void FaultLog_Add(FaultLog_Part p, FaultLog_Fault f, FaultLog_Action, uint32_t, uint32_t)
+{ faults[p][f]++; }
+uint32_t FaultLog_Total(void) { return 5U; }
+bool FaultLog_Get(uint32_t age, FaultLog_Entry *e)
+{ memset(e, 0, sizeof(*e)); e->number = 5U - age; return true; }
+bool Health_IsRestarting(void) { return false; }
+bool Health_SendingAllowed(void) { return sending_allowed; }
+void Health_RequestRestart(FaultLog_Reset reason) { restart_reason = reason; }
+void Health_HyperRamError(FaultLog_Fault, uint32_t) { CHECK(!"HyperRAM error"); }
+void Health_FeedWatchdog(void) {}
+void Health_GetVersion(Health_Version *v) { memset(v, 0, sizeof(*v)); v->magic = HEALTH_VERSION_MAGIC; }
+void Health_GetStatus(Health_Status *s) { memset(s, 0, sizeof(*s)); s->magic = HEALTH_STATUS_MAGIC; }
+void Clock_Set(const Clock_Setting *s) { clock_setting = *s; }
+
 void GS_USB_Stats_Init(void) {}
 void GS_USB_Stats_RecordTransferStarted(void) {}
 void GS_USB_Stats_RecordTransferCompleted(uint32_t) {}
@@ -87,10 +117,11 @@ struct SimCan
   FDCAN_GlobalTypeDef regs;
   FDCAN_HandleTypeDef *h = nullptr;
   bool ready = false, busy = false, init = true, normal = false, fd = false, tdc = false;
-  uint32_t init_reads = 0;
+  uint64_t started = 0;
   uint32_t *rx_ram = nullptr; uint32_t rx_get = 0, rx_fill = 0;
   Buf buf[6]; uint32_t tx_get = 0, tx_fill = 0;      /* transmit FIFO */
   std::deque<uint16_t> events;
+  uint32_t ir = 0, tec = 0, lec = 0; bool overrun = false;
   bool Active() const { return busy && !init; }
 };
 static SimCan can[2];                /* gs channel 0 = J4, 1 = J5 */
@@ -111,13 +142,17 @@ Reg::operator uint32_t() const
   Sim_Tick();
   switch (kind)
   {
-    case R_RXF0S: return can->rx_fill | (can->rx_get << 8);
+    case R_RXF0S: return can->rx_fill | (can->rx_get << 8) | (can->overrun ? FDCAN_RXF0S_RF0L : 0U);
+    case R_IR: return can->ir;
+    case R_PSR: { uint32_t v = can->lec | (can->tec >= 96 ? FDCAN_PSR_EW : 0U) |
+      (can->tec >= 128 ? FDCAN_PSR_EP : 0U) | (can->tec >= 256 ? FDCAN_PSR_BO : 0U);
+      can->lec = 7; return v; }
+    case R_ECR: return can->tec & 0xFFU;
     case R_TXEFS: return (uint32_t)can->events.size();
     case R_TXBRP: { uint32_t v = 0;
       for (int i = 0; i < 6; i++) { v |= can->buf[i].pending ? 1U << i : 0U; } return v; }
     case R_CCCR:
-      if (can->init_reads) { can->init_reads--; return 1U; }   /* clock domains */
-      return can->init ? 1U : 0U;
+      return (can->init || now_us < can->started + 3U) ? 1U : 0U;   /* clock domains */
     default: return 0U;
   }
 }
@@ -125,6 +160,8 @@ void Reg::operator=(uint32_t v)
 {
   if (kind == R_RXF0A)
   { CHECK(v == can->rx_get && can->rx_fill); can->rx_get = (v + 1) % 64; can->rx_fill--; }
+  /* the error flag comes back until PSR has been read */
+  if (kind == R_IR) { can->ir &= ~v; if (can->lec != 0 && can->lec != 7) { can->ir |= FDCAN_IR_PEA; } if (v & FDCAN_IR_RF0L) { can->overrun = false; } }
   if (kind == R_TXBCR)
   {
     for (uint32_t i = 0; i < 6; i++)   /* on the bus: this attempt is the last */
@@ -153,13 +190,16 @@ HAL_StatusTypeDef HAL_FDCAN_Init(FDCAN_HandleTypeDef *h)
   return HAL_OK;
 }
 HAL_StatusTypeDef HAL_FDCAN_DeInit(FDCAN_HandleTypeDef *h) { Can(h)->ready = false; return HAL_OK; }
+/* Only this clears the error counters. The other channel must not run. */
+void SimFdcanReset(void)
+{ for (SimCan &c : can) { CHECK(!c.busy); c.ready = false; c.tec = c.ir = 0; } }
 HAL_StatusTypeDef HAL_FDCAN_Start(FDCAN_HandleTypeDef *h)
 {
   SimCan *c = Can(h);
   CHECK(c->ready && !c->busy);
   if (c->normal && c->fd && h->Init.DataPrescaler <= 2U) { CHECK(c->tdc); }
-  c->busy = true; c->init = false; c->init_reads = 5; c->rx_get = c->rx_fill = 0;
-  c->events.clear(); c->tx_get = c->tx_fill = 0;
+  c->busy = true; c->init = false; c->started = now_us; c->rx_get = c->rx_fill = 0;
+  c->events.clear(); c->tx_get = c->tx_fill = 0; c->ir = 0; c->lec = 7; c->overrun = false;
   for (Buf &b : c->buf) { b.pending = b.cancel = false; }
   return HAL_OK;
 }
@@ -203,10 +243,18 @@ HAL_StatusTypeDef HAL_FDCAN_GetTxEvent(FDCAN_HandleTypeDef *h, FDCAN_TxEventFifo
   e->TxTimestamp = c->events.front(); c->events.pop_front();
   return HAL_OK;
 }
-static void Receive(SimCan *c, const Msg &m)
+static void SetTec(SimCan *c, uint32_t value)
+{
+  if ((c->tec >= 96) != (value >= 96)) { c->ir |= FDCAN_IR_EW; }
+  if ((c->tec >= 128) != (value >= 128)) { c->ir |= FDCAN_IR_EP; }
+  if ((c->tec >= 256) != (value >= 256)) { c->ir |= FDCAN_IR_BO; }
+  c->tec = value;
+}
+static uint32_t overruns;
+static bool Receive(SimCan *c, const Msg &m)
 {
   uint32_t *e;
-  CHECK(c->rx_fill < 64);
+  if (c->rx_fill == 64) { CHECK(overruns != 0U); overruns++; c->overrun = true; return false; }
   e = c->rx_ram + ((c->rx_get + c->rx_fill) % 64) * 18;
   memset(e, 0xEE, 72);      /* old content behind the data */
   e[0] = ((m.flags & EXT) ? m.id | FDCAN_EXTENDED_ID : m.id << 18) |
@@ -215,6 +263,7 @@ static void Receive(SimCan *c, const Msg &m)
          ((m.flags & FD) ? FDCAN_FD_CAN : 0U);
   memcpy(&e[2], m.data, Length(m.dlc, m.flags));
   c->rx_fill++;
+  return true;
 }
 static void BusStep(void)
 {
@@ -233,18 +282,24 @@ static void BusStep(void)
       {
         fail_frames--;
         if (s != 2 && ++tec == 32U) { can[s].init = true; tec = 0; }   /* bus-off */
+        for (int i = 0; i < 2; i++)
+        { if (can[i].Active() || i == s) { can[i].ir |= FDCAN_IR_PEA; can[i].lec = 2; } }
+        if (s != 2) { SetTec(&can[s], can[s].tec + 8U); can[s].lec = 4; }
       }
+      else if (s != 2)               /* nobody acknowledges: passive at most */
+      { SetTec(&can[s], can[s].tec < 128U ? can[s].tec + 8U : 128U); can[s].ir |= FDCAN_IR_PEA; can[s].lec = 3; }
       if (s != 2 && can[s].buf[can[s].tx_get].cancel)
       { can[s].buf[can[s].tx_get].pending = false; }
       frame_end = now_us + 3;
       return;
     }
     tec = 0;
+    if (s != 2) { SetTec(&can[s], 0); }
     bus_log.push_back(m);
     for (int i = 0; i < 2; i++)
     {
       if (i == s || !can[i].Active()) { continue; }
-      Receive(&can[i], m); bus_seen[i].push_back({ m, false, (uint32_t)frame_start });
+      if (Receive(&can[i], m)) { bus_seen[i].push_back({ m, false, (uint32_t)frame_start }); }
     }
     if (s == 2) { ecu_tx.pop_front(); }
     else
@@ -278,6 +333,7 @@ static void BusStep(void)
 }
 
 /* ---- USB and the PC (behaves like the Linux driver) ---- */
+struct Fault { uint32_t id; uint8_t data[8]; size_t after; };
 struct Host
 {
   bool up = false, listen = false, times = false;
@@ -285,6 +341,9 @@ struct Host
   bool used[64] = {}; Msg slot[64]; /* frames without echo, 10 in Linux     */
   std::deque<uint32_t> open;        /* their echo IDs in order of sending   */
   std::vector<Expected> got;
+  std::vector<Fault> errors;        /* error frames                         */
+  bool berr = false;
+  uint32_t state = 0, lost = 0;     /* as Linux and python/ba2 see them     */
   uint32_t echoes = 0;
 };
 static Host host[2];
@@ -296,7 +355,7 @@ static std::deque<Out> out_queue;
 static uint8_t *out_buffer; static uint32_t out_size, out_got; static uint64_t out_at;
 static uint8_t *in_buffer; static uint32_t in_size; static uint64_t in_at;
 static uint8_t *ep0_buffer;
-static bool pc_reads = true;
+static bool pc_reads = true, want_berr = false;
 USBD_StatusTypeDef USBD_LL_Transmit(USBD_HandleTypeDef *, uint8_t ep, uint8_t *b, uint32_t n)
 {
   CHECK(ep == GS_USB_IN_EP && in_buffer == nullptr);
@@ -328,6 +387,24 @@ static void HostReceive(const GS_USB_HostFrame *f, uint32_t n)
   m.id = f->can_id & GS_CAN_EFF_MASK; m.dlc = f->can_dlc;
   memcpy(m.data, f->data, Length(m.dlc, m.flags));
   if (!h.up) { return; }
+  if (f->can_id & GS_CAN_ERR_FLAG)
+  {
+    Fault e; uint32_t n_lost;
+    CHECK(TEST_HYPERRAM && f->echo_id == GS_HOST_FRAME_ECHO_ID_RX && f->can_dlc == 8);
+    e.id = f->can_id & ~GS_CAN_ERR_FLAG; memcpy(e.data, f->data, 8); e.after = h.got.size();
+    CHECK(e.id & GS_CAN_ERR_CNT);
+    CHECK((f->flags == GS_CAN_FLAG_OVERFLOW) == (e.id == GS_CAN_ERR_CNT));
+    if (e.id == GS_CAN_ERR_CNT)
+    { memcpy(&n_lost, &e.data[2], 4); CHECK(n_lost); h.lost += n_lost; }
+    /* gs_update_state() of the Linux driver */
+    if (e.id & GS_CAN_ERR_RESTARTED) { h.state = 0; }
+    else if (e.id & GS_CAN_ERR_BUSOFF) { h.state = 3; }
+    else if (e.id & GS_CAN_ERR_CRTL)
+    { h.state = (e.data[1] & 0x30) ? 2 : (e.data[1] & 0x0C) ? 1 : 0; }
+    CHECK(h.berr || !(e.id & GS_CAN_ERR_BUSERROR));
+    h.errors.push_back(e);
+    return;
+  }
   if (f->echo_id != GS_HOST_FRAME_ECHO_ID_RX)
   {
     CHECK(f->echo_id < max_open && h.used[f->echo_id]);
@@ -417,12 +494,13 @@ static uint8_t Up(int ch, bool fd, bool listen = false)
   GS_USB_BitTiming n = { 0, 69, 10, 10, 1 }, d = { 0, 12, 3, 3, 1 };
   GS_USB_Mode m = { GS_CAN_MODE_START, (uint32_t)((fd ? GS_CAN_MODE_FD : 0U) |
                     (listen ? GS_CAN_MODE_LISTEN_ONLY : 0U) |
+                    (want_berr ? GS_CAN_MODE_BERR_REPORTING : 0U) |
                     (want_times ? GS_CAN_MODE_HW_TIMESTAMP : 0U)) };
   uint8_t rc;
   CHECK(Control(GS_USB_BREQ_BITTIMING, ch, &n, sizeof(n)) == USBD_OK);
   if (fd) { CHECK(Control(GS_USB_BREQ_DATA_BITTIMING, ch, &d, sizeof(d)) == USBD_OK); }
   rc = Control(GS_USB_BREQ_MODE, ch, &m, sizeof(m));
-  if (rc == USBD_OK) { host[ch] = Host(); host[ch].up = true; host[ch].listen = listen; host[ch].times = want_times; }
+  if (rc == USBD_OK) { host[ch] = Host(); host[ch].up = true; host[ch].listen = listen; host[ch].times = want_times; host[ch].berr = want_berr; }
   return rc;
 }
 static void Down(int ch)
@@ -480,6 +558,20 @@ static CAN_TxStats Stats(int ch)
 
 /* ---- tests ---- */
 static uint8_t *ctl_data; static uint32_t ctl_size;
+static uint8_t Ask(uint8_t type, uint8_t request, uint16_t value, uint16_t n)
+{
+  USBD_SetupReqTypedef r = { type, request, value, 0, n };
+  ctl_size = 0; ep0_buffer = nullptr;
+  return USBD_GS_USB.Setup(&hUsbDeviceHS, &r);
+}
+#if TEST_CAN_TX
+static uint32_t GetState(int ch)
+{
+  uint32_t v[3];
+  CHECK(Ask(0xC1, GS_USB_BREQ_GET_STATE, (uint16_t)ch, 12) == USBD_OK && ctl_size == 12U);
+  memcpy(v, ctl_data, 12); return v[0];
+}
+#endif
 const uint8_t *GS_WinUsb_DescriptorSet(uint8_t, uint16_t *) { return nullptr; }
 int USBD_CtlSendData(USBD_HandleTypeDef *, uint8_t *b, uint32_t n)
 { ctl_data = b; ctl_size = n; return USBD_OK; }
@@ -501,7 +593,71 @@ static void TestClock(void)
 #endif
 }
 
+static void TestHealthRequests(void)
+{
+  Clock_Setting t = { 1798761600000000ULL, 60, 0 }; uint32_t v;
+  CHECK(Ask(0xC0, GS_USB_BA2_VERSION, 0, 512) == USBD_OK && ctl_size == sizeof(Health_Version));
+  memcpy(&v, ctl_data, 4); CHECK(v == HEALTH_VERSION_MAGIC);
+  CHECK(Ask(0xC0, GS_USB_BA2_HEALTH, 0, 512) == USBD_OK && ctl_size == sizeof(Health_Status));
+  memcpy(&v, ctl_data, 4); CHECK(v == HEALTH_STATUS_MAGIC);
+  CHECK(Ask(0xC0, GS_USB_BA2_ERRORS, 3, 256) == USBD_OK && ctl_size == 64U);
+  memcpy(&v, ctl_data, 4); CHECK(v == 2U);
+  CHECK(Ask(0xC0, GS_USB_BA2_ERRORS, 9, 256) == USBD_OK && ctl_size == 0U);
+  CHECK(Ask(0x40, GS_USB_BA2_RESTART, 1, 0) != USBD_OK && restart_reason == 0U);
+  CHECK(Ask(0x40, GS_USB_BA2_RESTART, GS_USB_RESTART_KEY, 0) == USBD_OK);
+  CHECK(restart_reason == RESET_COMMAND_USB);
+  CHECK(Ask(0x40, GS_USB_BA2_TIME, 0, sizeof(t)) == USBD_OK && ep0_buffer != nullptr);
+  memcpy(ep0_buffer, &t, sizeof(t));
+  CHECK(USBD_GS_USB.EP0_RxReady(&hUsbDeviceHS) == USBD_OK && clock_setting.utc_us == t.utc_us);
+  printf("version, status, errors, restart and time requests\n");
+}
+
+/* No start of frame from the PC any more: the development build stops. */
+static void TestUsbDead(void)
+{
+  int seconds = 0;
+  for (int i = 0; i < 10; i++) { sim_usb.DSTS += 0x100U; GS_USB_App_Supervise(); }
+  CHECK(faults[PART_USB][FAULT_USB_DEAD] == 0U);
+  try { for (; seconds < 10; seconds++) { GS_USB_App_Supervise(); } }
+  catch (const Stopped &s) { CHECK(s.part == PART_USB); }
+  CHECK(seconds == 3 && faults[PART_USB][FAULT_USB_DEAD] == 1U);
+  printf("USB without a sign of life: found after 4 s\n");
+}
+
 #if TEST_CAN_TX && TEST_HYPERRAM
+/* The main loop is away for so long that the receive FIFOs run over. */
+static void TestLoss(void)
+{
+  Up(0, true); Up(1, true); Run(2); Forget(); overruns = 1;
+  for (int i = 0; i < 4000; i++) { ecu_tx.push_back(Next(true, 0x140)); }
+  Run(20);
+  size_t first = bus_seen[0].size();
+  Advance(15000);
+  CHECK(overruns > 50U);
+  Run(400);
+  CheckStream(0, 0); CheckStream(1, 0);
+  for (int c = 0; c < 2; c++)
+  {
+    CHECK(host[c].lost >= 1U && host[c].lost < overruns && host[c].errors.size() >= 1U);
+    printf("  J%d: first loss about frame %zu, told after %zu, %zu messages, %u lost\n", 4 + c, first + 64,
+           host[c].errors[0].after, host[c].errors.size(), host[c].lost);
+    CHECK(host[c].errors[0].after >= first && host[c].errors[0].after < first + 200U);
+  }
+  overruns = 0; Down(0); Down(1); Run(2);
+  printf("receive FIFO full: the PC is told at the right place\n");
+}
+
+/* Too hot: nothing is sent, but the PC gets its echoes. */
+static void TestSendingOff(void)
+{
+  uint32_t rejected = Stats(0).rejected;
+  Up(0, true); Run(2); Forget(); sending_allowed = false;
+  for (int i = 0; i < 40; i++) { host[0].queue.push_back(Next(true, 0x100)); }
+  Run(20); CHECK(bus_log.empty() && Stats(0).rejected > rejected);
+  sending_allowed = true; Down(0); Run(2);
+  printf("sending switched off: nothing on the bus\n");
+}
+
 /* Pauses from 0 to 200 ms: many turns of the 16-bit stamps between two frames. */
 static void TestSparse(void)
 {
@@ -549,8 +705,13 @@ static void TestNoAcknowledge(void)
   for (int i = 0; i < 30; i++) { host[0].queue.push_back(Next(true, 0x100)); }
   Run(200);
   CHECK(attempts > 100U && host[0].echoes == 0U && host[0].open.size() == 10U);
+  if (TEST_HYPERRAM) { CHECK(host[0].state == 2 && host[0].errors.size() == 2U && GetState(0) == 2); }
+  CHECK(faults[PART_CAN_J4][FAULT_NOT_SENT] == 0U); Run(1000);
+  CHECK(faults[PART_CAN_J4][FAULT_NOT_SENT] == 1U); Run(1500);
+  CHECK(faults[PART_CAN_J4][FAULT_NOT_SENT] == 1U);
   Up(1, true); Run(50);            /* J5 acknowledges now */
   CheckStream(0, 30); CheckStream(1, 0);
+  CHECK(host[0].state == 0 && GetState(0) == 0 && host[1].errors.empty());
   CHECK(Stats(0).bus_off == busoff);
   Down(0); Down(1); Run(2); ecu_on = true;
   printf("no echo without acknowledge, sent once another node is there\n");
@@ -559,13 +720,29 @@ static void TestNoAcknowledge(void)
 static void TestBusOff(void)
 {
   uint32_t before = Stats(0).bus_off;
-  Up(0, true); Up(1, true); Run(2); Forget();
+#if TEST_HYPERRAM
+  uint32_t errors = CAN_Sniffer_GetChannelBusErrorCount(CAN_SNIFFER_CHANNEL_1);
+#endif
+  Up(0, true); want_berr = true; Up(1, true); want_berr = false; Run(2); Forget();
   for (int i = 0; i < 2000; i++) { host[0].queue.push_back(Next(true, 0x100)); }
   for (int i = 0; i < 4; i++) { Run(5); fail_frames = 32U; Run(130); }
   Run(250);
   CheckStream(0, 2000);
   CHECK(host[1].got.size() == 2000U);
   CHECK(Stats(0).bus_off == before + 4U);
+  CHECK(faults[PART_CAN_J4][FAULT_BUS_OFF] == 4U);
+#if TEST_HYPERRAM
+  errors = CAN_Sniffer_GetChannelBusErrorCount(CAN_SNIFFER_CHANNEL_1) - errors;
+  printf("  %u of %u bus errors counted\n", errors, 4U * 32U);
+  CHECK(errors <= 4U * 32U && errors > 110U);   /* two in one pass count once */
+#endif
+#if TEST_HYPERRAM
+  uint32_t off = 0, back = 0, single = 0;
+  for (const Fault &f : host[0].errors)
+  { off += !!(f.id & GS_CAN_ERR_BUSOFF); back += !!(f.id & GS_CAN_ERR_RESTARTED); }
+  for (const Fault &f : host[1].errors) { single += !!(f.id & GS_CAN_ERR_BUSERROR); }
+  CHECK(off == 4U && back == 4U && host[0].state == 0 && single >= 4U);
+#endif
   Down(0); Down(1); Run(2);
   printf("bus-off 4 times: every frame sent once, in order\n");
 }
@@ -641,6 +818,27 @@ static void TestRejected(void)
 
 #endif
 
+/* What an earlier session did to the error counters is not told again. */
+static void TestOldCounters(void)
+{
+  uint8_t t, r;
+  can[0].tec = 200; can[1].tec = 200;
+  Up(1, true, true); Run(20);                    /* the other is off: cleared */
+  CHECK(can[0].tec == 0 && can[1].tec == 0);
+  CHECK(CAN_Sniffer_GetBusState(CAN_SNIFFER_CHANNEL_1, &t, &r) == CAN_BUS_ACTIVE);
+  can[0].tec = 200;
+  Up(0, true, true); Run(20);
+  CHECK(can[0].tec == 200);
+#if TEST_HYPERRAM
+  CHECK(CAN_Sniffer_GetBusState(CAN_SNIFFER_CHANNEL_2, &t, &r) == CAN_BUS_ACTIVE);
+  CHECK(host[0].errors.empty());
+  can[0].tec = 130; can[0].ir |= FDCAN_IR_EP; Run(20);       /* but news is */
+  CHECK(CAN_Sniffer_GetBusState(CAN_SNIFFER_CHANNEL_2, &t, &r) == CAN_BUS_PASSIVE && t == 0U);
+#endif
+  Down(0); Down(1); Run(2); can[0].tec = 0;
+  printf("error counters of an earlier session: not told\n");
+}
+
 static void TestListenOnly(void)
 {
   uint32_t sent = Stats(0).sent;
@@ -677,6 +875,41 @@ static void TestPcStall(void)
 
 #endif
 
+#if TEST_HYPERRAM
+/* After a fault each open channel hears once that BA2 stopped. */
+static void TestStopped(void)
+{
+  auto stopped = [](int ch)
+  {
+    size_t n = 0;
+    for (const Fault &f : host[ch].errors)
+    {
+      n += f.id == (GS_CAN_ERR_BUSOFF | GS_CAN_ERR_CNT) && f.data[0] == GS_CAN_ERR_BA2_STOPPED;
+    }
+    return n;
+  };
+  auto wait = [](int polls) { while (polls-- > 0) { GS_USB_App_StoppedPoll(); Advance(10); } };
+
+  hUsbDeviceHS.dev_state = USBD_STATE_CONFIGURED;
+  Down(0); Down(1); Run(5);
+  want_times = true;
+  CHECK(Up(0, true, true) == USBD_OK); Run(5); Forget();
+  pc_reads = false;                     /* frames are on their way to the PC */
+  for (int i = 0; i < 20; i++) { Receive(&can[0], Next(true, 0x140)); Advance(80); Loop(); }
+  wait(100);
+  CHECK(stopped(0) == 0U);
+  pc_reads = true; wait(500);
+  CHECK(stopped(0) == 1U && host[0].got.size() >= 1U && host[1].errors.empty());
+  CHECK(Up(1, true, true) == USBD_OK); wait(500);     /* opened too late */
+  CHECK(stopped(0) == 1U && stopped(1) == 1U);
+  Down(1); wait(500); CHECK(host[1].errors.empty());
+  uint32_t v;
+  CHECK(Ask(0xC1, GS_USB_BREQ_GET_STATE, 0, 12) == USBD_OK && ctl_size == 12U);
+  memcpy(&v, ctl_data, 4); CHECK(v == CAN_BUS_STOPPED);
+  printf("stopped after a fault: every open channel hears it once\n");
+}
+#endif
+
 int main(int argc, char **)
 {
   verbose = argc > 1;
@@ -696,18 +929,20 @@ int main(int argc, char **)
   CAN_Buffers_Init();
 #endif
   USBD_GS_USB.Init(&hUsbDeviceHS, 0); hUsbDeviceHS.dev_state = USBD_STATE_CONFIGURED;
-  Run(5); TestClock();
+  Run(5); TestClock(); TestHealthRequests();
 #if TEST_CAN_TX
   TestTraffic(true, 4000); TestTraffic(false, 2000);
   TestNoAcknowledge(); TestBusOff(); TestRestart(); TestManyOpen(); TestRejected();
+  TestOldCounters();
   TestListenOnly(); TestPcStall(); TestTraffic(true, 500);
 #if TEST_HYPERRAM
-  TestSparse();
+  TestSparse(); TestLoss(); TestSendingOff();
   want_times = false; TestTraffic(true, 500);   /* a program that wants no times */
 #endif
   CHECK(now_us > 0x100000000ULL);
 #else
   CHECK(Up(0, true) != USBD_OK); Run(5); CHECK(!can[0].busy);
+  TestOldCounters();
   TestListenOnly();
   Up(0, true, true); Up(1, true, true); Run(2); Forget();
   /* The ECU gets its acknowledge from a node the simulation doesn't have. */
@@ -720,6 +955,10 @@ int main(int argc, char **)
   }
   Run(5); CheckStream(0, 0); CheckStream(1, 0);
   printf("receive-only build: refuses to send, receives as before\n");
+#endif
+  TestUsbDead();
+#if TEST_HYPERRAM
+  TestStopped();                        /* the last one: there is no way back */
 #endif
   printf("can_tx: all tests passed\n");
   return 0;

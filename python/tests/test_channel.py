@@ -5,7 +5,7 @@ import can
 import pytest
 
 import ba2
-from ba2 import Ba2Error, Frame, NotAcknowledged, NotReceived
+from ba2 import Ba2Error, Frame, FramesLost, NotAcknowledged, NotReceived
 from ba2.channel import Channel
 
 
@@ -175,12 +175,119 @@ def test_lost_connection(fake):
             call()
 
 
-def test_error_frames_are_counted(fake):
+def test_stopped_after_a_fault(fake):
     bus, channel = fake
-    bus.queue += [can.Message(is_error_frame=True), can.Message(arbitration_id=5,
-                                                               is_extended_id=False)]
-    assert channel.receive().id == 5
-    assert channel.error_frames == 1
+    bus.queue += [frame(5), error(0x240, 0xBA)]
+    assert channel.receive().id == 5         # what came before still counts
+    for _ in range(2):
+        with pytest.raises(Ba2Error, match="J4: BA2 stopped after a fault.*ba2 restart"):
+            channel.receive()
+        bus.broken = OSError("unplugged")    # by the restart: not the cause
+        time.sleep(0.05)
+
+
+def error(can_id, *data):
+    return can.Message(arbitration_id=can_id, data=bytes(data).ljust(8, b"\0"),
+                       is_error_frame=True)
+
+
+def frame(n):
+    return can.Message(arbitration_id=n, is_extended_id=False)
+
+
+def test_bus_errors_and_states(fake):
+    bus, channel = fake
+    bus.queue += [error(0x288, 0, 0, 4), error(0x204, 0, 0x08, 0, 0, 0, 0, 96),
+                  error(0x204, 0, 0x20, 0, 0, 0, 0, 128), error(0x240), error(0x300), frame(5)]
+    assert channel.receive().id == 5         # no error frame among the received ones
+    assert channel.bus_errors == 1 and channel.last_bus_error == "stuff error"
+    assert channel.states == {"warning": 1, "passive": 1, "bus-off": 1, "active": 1}
+    assert channel.state == "active" and channel.lost == 0
+
+
+def test_bus_state_in_the_message(fake):
+    bus, channel = fake
+    bus.queue += [error(0x2A8, 0, 0, 0x80, 0x19), error(0x204, 0, 0x20)]
+    with pytest.raises(NotAcknowledged, match="state is passive.*1 bus errors.*acknowledge error"):
+        channel.send(1, confirm=0.3)
+
+
+LOST_3 = (0x200, 0, 0, 3)
+OF_THE_LINUX_DRIVER = (0x04, 0, 0x01)        # it adds its own frame for each of BA2
+
+
+def test_lost_frames_are_told_at_their_place(fake):
+    bus, channel = fake
+    bus.queue += [frame(1), error(*LOST_3), error(*OF_THE_LINUX_DRIVER), frame(2)]
+    assert channel.receive().id == 1
+    with pytest.raises(FramesLost, match="J4: BA2 lost 3") as e:
+        channel.receive()
+    assert e.value.count == 3 == channel.lost
+    assert channel.receive().id == 2         # once, then it goes on
+    bus.queue += [frame(1), error(*LOST_3), frame(2)]
+    with pytest.raises(FramesLost):
+        channel.wait_for(2)
+
+
+def test_frames_lost_in_the_pc():
+    bus = FakeBus()
+    waiting = [0, 7, 0]
+    bus.take_lost = lambda: waiting.pop(0)
+    with Channel(bus, "J4") as channel:
+        bus.queue += [frame(1), frame(2), frame(3)]
+        assert channel.receive().id == 1
+        with pytest.raises(FramesLost, match="J4: the PC was too busy and lost 7"):
+            channel.receive()
+        assert [channel.receive().id for _ in range(2)] == [2, 3] and channel.lost == 7
+
+
+def test_loss_can_be_allowed():
+    bus = FakeBus()
+    with Channel(bus, "J4", allow_loss=True) as channel:
+        bus.queue += [frame(1), error(*LOST_3), frame(2)]
+        assert [channel.receive().id for _ in range(2)] == [1, 2]
+        assert channel.lost == 3
+
+
+def test_bus_load(pair):
+    j4, j5 = pair
+    stop = threading.Event()
+
+    def traffic():
+        while not stop.is_set():
+            j4.send(0x555, b"\x55" * 8, confirm=None)       # 112 us at 1 Mbit/s
+            time.sleep(0.01)
+    assert j5.load(0.1) == 0
+    thread = threading.Thread(target=traffic)
+    thread.start()
+    try:
+        assert 0.003 < j5.load(0.5) < 0.0115
+        assert 0.003 < j4.load(0.5) < 0.0115                 # its own frames count too
+    finally:
+        stop.set()
+        thread.join()
+
+
+def test_bus_load_counts_the_time_on_the_bus():
+    """Frames that waited in the PC come all at once, and the last ones late."""
+    bus = FakeBus()
+    with Channel(bus, "J4", exact_times=True) as channel:
+        clock = time.monotonic() - 1000      # BA2's own clock
+
+        def traffic(n):                      # 112 us each, every 224 us: 50 %
+            return can.Message(arbitration_id=0x555, is_extended_id=False, data=b"\x55" * 8,
+                               timestamp=n * 224e-6)
+        n = int((time.monotonic() - clock) / 224e-6) - 2000                     # 0.45 s wait already
+
+        def recv(timeout):
+            nonlocal n
+            if n * 224e-6 > time.monotonic() - clock:
+                time.sleep(0.001)
+                return None
+            n += 1
+            return traffic(n - 1)
+        bus.recv = recv
+        assert channel.load(0.5) == pytest.approx(0.5, abs=0.02)
 
 
 def test_nobody_reads(fake, monkeypatch):
