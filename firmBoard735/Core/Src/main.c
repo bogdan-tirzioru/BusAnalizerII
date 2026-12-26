@@ -322,7 +322,11 @@ int main(void)
               (unsigned long)CAN_Sniffer_GetChannelBusErrorCount(CAN_SNIFFER_CHANNEL_2));
 #endif
       }
-      CPU_Load_LoopTick();
+#if BA2_HYPERRAM_BUFFERS
+      CPU_Load_LoopTick(CAN_Buffers_Waited());
+#else
+      CPU_Load_LoopTick(false);
+#endif
   }
   /* USER CODE END 3 */
 }

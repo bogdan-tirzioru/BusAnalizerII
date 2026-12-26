@@ -916,14 +916,23 @@ static void FinishCopy(void)
   }
 }
 
+static bool waited;
+
+bool CAN_Buffers_Waited(void)
+{
+  return waited;
+}
+
 void CAN_Buffers_Service(void)
 {
   uint32_t now;
 
+  waited = false;
   if (op.type != OP_NONE)
   {
     if (HyperRAM_DMA_Busy())
     {
+      waited = true;
       return;
     }
     Finish();

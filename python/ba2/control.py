@@ -176,6 +176,8 @@ class Status:
         if self.supply_mv and self.temperature:
             lines.append("3.3 V: {} mV ({} to {})".format(*self.supply_mv)
                          + ", chip {:.0f} C ({:.0f} to {:.0f})".format(*self.temperature))
+        else:
+            lines.append("3.3 V and chip temperature: NOT MEASURED")
         lines.append(f"processor load {self.load:.0%}, frames waiting at most "
                      f"{self.queue[1]} of {self.queue[2]} in the RAM, "
                      f"{self.buffer[1]} of {self.buffer[2]} in the HyperRAM")

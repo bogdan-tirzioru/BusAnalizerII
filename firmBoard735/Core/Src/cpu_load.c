@@ -4,35 +4,43 @@
 
 static uint32_t window_start;
 static uint32_t last_tick;
-static uint32_t loops;
-static uint32_t min_cycles;
+static uint32_t loops[2];           /* [1] = passes that waited for a copy */
+static uint32_t min_cycles[2];
 static uint32_t max_cycles;
 static volatile uint32_t usb_irq_cycles;
 static uint32_t usb_irq_start;
+
+static void Clear(void)
+{
+  for (uint32_t i = 0U; i < 2U; i++)
+  {
+    loops[i] = 0U;
+    min_cycles[i] = UINT32_MAX;
+  }
+  max_cycles = 0U;
+}
 
 void CPU_Load_Start(void)
 {
   CoreDebug->DEMCR |= CoreDebug_DEMCR_TRCENA_Msk;
   DWT->CTRL |= DWT_CTRL_CYCCNTENA_Msk;
 
-  loops = 0U;
-  min_cycles = UINT32_MAX;
-  max_cycles = 0U;
+  Clear();
   usb_irq_cycles = 0U;
   window_start = DWT->CYCCNT;
   last_tick = window_start;
 }
 
-void CPU_Load_LoopTick(void)
+void CPU_Load_LoopTick(bool waited)
 {
   uint32_t now = DWT->CYCCNT;
   uint32_t cycles = now - last_tick;
 
   last_tick = now;
-  loops++;
-  if (cycles < min_cycles)
+  loops[waited]++;
+  if (cycles < min_cycles[waited])
   {
-    min_cycles = cycles;
+    min_cycles[waited] = cycles;
   }
   if (cycles > max_cycles)
   {
@@ -44,7 +52,8 @@ void CPU_Load_SnapshotAndReset(CPU_LoadStats *stats)
 {
   /* The window ends at the last LoopTick, so it holds whole passes only. */
   uint32_t window = last_tick - window_start;
-  uint64_t idle = (uint64_t)loops * min_cycles;
+  uint64_t idle = ((uint64_t)loops[0] * min_cycles[0]) +
+                  ((uint64_t)loops[1] * min_cycles[1]);
   uint32_t irq_cycles;
   uint32_t primask = __get_PRIMASK();
 
@@ -56,10 +65,10 @@ void CPU_Load_SnapshotAndReset(CPU_LoadStats *stats)
     __enable_irq();
   }
 
-  stats->loops = loops;
-  stats->min_cycles = (loops != 0U) ? min_cycles : 0U;
+  stats->loops = loops[0] + loops[1];
+  stats->min_cycles = (loops[0] != 0U) ? min_cycles[0] : 0U;
   stats->max_cycles = max_cycles;
-  if ((window == 0U) || (loops == 0U))
+  if ((window == 0U) || (stats->loops == 0U))
   {
     stats->load_permille = 0U;
     stats->usb_irq_permille = 0U;
@@ -72,9 +81,7 @@ void CPU_Load_SnapshotAndReset(CPU_LoadStats *stats)
         (uint32_t)(((uint64_t)irq_cycles * 1000U) / window);
   }
 
-  loops = 0U;
-  min_cycles = UINT32_MAX;
-  max_cycles = 0U;
+  Clear();
   window_start = last_tick;
 }
 

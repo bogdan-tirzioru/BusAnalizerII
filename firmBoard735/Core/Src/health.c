@@ -130,7 +130,8 @@ static uint32_t Calibration(uint32_t address)
   return (value > 0xFFFU) ? (value >> 4) : value;
 }
 
-static void StartMeasuring(void)
+/* False: status then says "not measured". */
+static bool StartMeasuring(void)
 {
   uint32_t start;
 
@@ -140,7 +141,7 @@ static void StartMeasuring(void)
   if ((power.vref_cal < 1200U) || (power.vref_cal > 1800U) ||
       (power.t110_cal <= power.t30_cal))
   {
-    return;   /* shown as "not measured" */
+    return false;
   }
 
   /* 64 MHz HSI / 4: independent of the PLLs. */
@@ -155,11 +156,17 @@ static void StartMeasuring(void)
   start = HAL_GetTick();
   while (((ADC3->CR & ADC_CR_ADCAL) != 0U) && ((HAL_GetTick() - start) < 10U)) {}
   ADC3->ISR = ADC_ISR_ADRDY;
-  ADC3->CR = ADC_CR_ADVREGEN | ADC_CR_ADEN;
-  while (((ADC3->ISR & ADC_ISR_ADRDY) == 0U) && ((HAL_GetTick() - start) < 20U)) {}
-  if ((ADC3->ISR & ADC_ISR_ADRDY) == 0U)
+  /* The ADC ignores ADEN for 4 of its clocks after the calibration. */
+  while ((ADC3->ISR & ADC_ISR_ADRDY) == 0U)
   {
-    return;
+    if ((ADC3->CR & ADC_CR_ADEN) == 0U)
+    {
+      ADC3->CR = ADC_CR_ADVREGEN | ADC_CR_ADEN;
+    }
+    if ((HAL_GetTick() - start) >= 20U)
+    {
+      return false;
+    }
   }
   ADC3->CFGR = ADC3_CFGR_RES & 0U;    /* 12 bits, right aligned, by software */
   /* 640.5 clocks = 40 us; the datasheet asks for 9 us. */
@@ -169,6 +176,7 @@ static void StartMeasuring(void)
   power.t_min = INT16_MAX;
   power.t_max = INT16_MIN;
   power.ready = true;
+  return true;
 }
 
 static void JudgeSupply(void)
@@ -348,7 +356,10 @@ void Health_ClocksReady(void)
   Clock_Init();
   FaultLog_AddReset();
   StartVoltageDetector();
-  StartMeasuring();
+  if (!StartMeasuring())
+  {
+    Health_StartTestFailed(PART_SUPPLY);
+  }
 }
 
 void Health_StartTestFailed(FaultLog_Part part)
@@ -627,10 +638,17 @@ static void PrintStatus(void)
   Console_Printf("Running for  : %lu s, %s\r\n",
                  (unsigned long)(s.uptime_ms / 1000U), time);
   PrintReset();
-  Console_Printf("Supply       : %u mV (%u to %u), chip %d C (%d to %d)\r\n",
-                 s.supply_mv, s.supply_min_mv, s.supply_max_mv,
-                 s.temperature / 10, s.temperature_min / 10,
-                 s.temperature_max / 10);
+  if (s.supply_mv == 0U)
+  {
+    Console_Printf("Supply       : NOT MEASURED, chip temperature neither\r\n");
+  }
+  else
+  {
+    Console_Printf("Supply       : %u mV (%u to %u), chip %d C (%d to %d)\r\n",
+                   s.supply_mv, s.supply_min_mv, s.supply_max_mv,
+                   s.temperature / 10, s.temperature_min / 10,
+                   s.temperature_max / 10);
+  }
   Console_Printf("Load         : %u.%u %%, queue most %lu of %lu, HyperRAM "
                  "buffer most %lu of %lu\r\n",
                  s.load_permille / 10U, s.load_permille % 10U,

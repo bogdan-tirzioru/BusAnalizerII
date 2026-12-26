@@ -132,6 +132,8 @@ void CAN_Buffers_Init(void);
 
 /* Moves data between SRAM and HyperRAM; never waits. Call in every pass. */
 void CAN_Buffers_Service(void);
+/* The last CAN_Buffers_Service() found a copy running and did nothing. */
+bool CAN_Buffers_Waited(void);
 
 /* Receives CAN, feeds USB and services the buffers. Also called from inside
  * the SD driver's wait loops, so a slow card does not stop reception. */
