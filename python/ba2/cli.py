@@ -7,6 +7,8 @@
   ba2 send J4 EngineData EngineSpeed=3000 -d network.dbc --answer EngineStatus
   ba2 receive J5 --seconds 5 -d network.arxml
   ba2 receive J5 --message EngineStatus -d network.dbc     stops at the first one
+  ba2 play drive.blf -d car.dbc --leave-out-ecu Engine      BA2 sends the rest, exactly timed
+  ba2 play drive.blf --wait-for-start           load it, and start it with:  ba2 play-start
   ba2 check                                     J4 and J5 on one bus: every frame
   ba2 load J4 --bitrate 500k                    how full the bus is
   ba2 version | status | errors                 firmware, state and error log of BA2
@@ -19,6 +21,7 @@ With --json each line of the output is one JSON object. Exit code: 0 = all right
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
 import sys
 import time
@@ -26,12 +29,15 @@ from dataclasses import asdict
 
 import can
 
-from . import control
+from . import control, play_start
 from .check import BIT_RATES, check
+from .database import Database
 from .devices import INTERFACES, devices, open
 from .ecu import Console
 from .errors import Ba2Error, FramesLost, NotAcknowledged, NotReceived
 from .frame import Frame
+from .playback import Playback
+from .recording import STAMPS, Recording
 
 
 def rate(text: str) -> int:
@@ -76,6 +82,41 @@ def _parser() -> argparse.ArgumentParser:
     p.add_argument("--seconds", type=float, default=1.0, metavar="S",
                    help="for one value (default: 1)")
     p.add_argument("--count", type=int, default=1, help="number of values (default: 1)")
+    p = sub.add_parser("play", parents=[choose, board],
+                       help="play a log file (BLF, ASC, ...) from BA2's RAM",
+                       description="Guide: docs/BLF_PLAYBACK.md")
+    p.add_argument("file")
+    p.add_argument("--map", action="append", metavar="N=J4", default=[],
+                   help="channel of the file and connector, can be repeated "
+                   "(default: 1=J4 and 2=J5)")
+    p.add_argument("--bitrate", type=rate, default=1_000_000, metavar="RATE",
+                   help="such as 500k (default: 1M)")
+    p.add_argument("--data-bitrate", type=rate, metavar="RATE", help="CAN FD, such as 2M")
+    p.add_argument("-d", "--database", action="append", metavar="[J4=]FILE",
+                   help="DBC or ARXML file, for one connector or for both, can be repeated")
+    p.add_argument("--leave-out", action="append", metavar="MESSAGE", default=[],
+                   help="name or ID in hex of a message that the real ECU sends; J4:MESSAGE for "
+                   "one connector only. Can be repeated")
+    p.add_argument("--leave-out-ecu", action="append", metavar="ECU", default=[],
+                   help="all messages of this ECU in the database, can be repeated")
+    p.add_argument("--only", action="append", metavar="MESSAGE", default=[],
+                   help="play nothing but these messages, can be repeated")
+    p.add_argument("--stamps", choices=STAMPS, default="auto",
+                   help="what a time in the file means: start or end of the frame "
+                   "(default: find out)")
+    p.add_argument("--max-late", type=float, default=100.0, metavar="MS",
+                   help="stop when a frame waits longer for the bus (default: 100)")
+    p.add_argument("--wait-for-start", action="store_true",
+                   help="load the file, then wait for ba2 play-start")
+    p.add_argument("--start-timeout", type=float, default=600.0, metavar="S",
+                   help="for ba2 play-start (default: 600)")
+    p.add_argument("--show", action="store_true",
+                   help="only say what would be played, without BA2")
+    for name, text in (("play-start", "start what ba2 play --wait-for-start has loaded"),
+                       ("play-stop", "stop the playback that runs on BA2")):
+        p = sub.add_parser(name, help=text)
+        p.add_argument("--serial", help="serial number, if several BA2 are connected")
+        p.add_argument("--json", action="store_true", help="output for programs")
     for name, text in (("version", "firmware and board"), ("status", "how BA2 is"),
                        ("errors", "BA2's error log"),
                        ("restart", "restart BA2 and wait until it is back")):
@@ -151,7 +192,92 @@ def show(frame: Frame, as_json: bool, sent: bool = False) -> None:
     print(text, flush=True)
 
 
+def _databases(files: list[str] | None) -> dict[str, Database]:
+    of = {"J4": [], "J5": []}
+    for item in files or ():
+        name, equals, path = item.partition("=")
+        if equals and name.upper() in of:
+            of[name.upper()].append(path)
+        else:
+            for some in of.values():
+                some.append(item)
+    return {c: Database(*paths) for c, paths in of.items() if paths}
+
+
+def _play(a: argparse.Namespace) -> int:
+    def say(what, text=None) -> None:
+        print(json.dumps(what) if a.json else text or what, flush=True)
+
+    channels = {}
+    for item in a.map or ["1=J4", "2=J5"]:
+        number, equals, name = item.rpartition("=")
+        if not equals:
+            raise Ba2Error(f"{item}: write it like 1=J4")
+        channels[number] = name.upper()
+    databases = _databases(a.database)
+    recording = Recording(
+        a.file, channels, leave_out=a.leave_out, leave_out_ecu=a.leave_out_ecu, only=a.only,
+        databases=databases, stamps=a.stamps,
+        rates={c: (a.bitrate, a.data_bitrate) for c in ("J4", "J5")})
+    with contextlib.closing(recording), contextlib.ExitStack() as stack:
+        say(recording.as_dict(), str(recording))
+        if a.show:
+            return 0
+        opened = [stack.enter_context(open(
+            name, bitrate=a.bitrate, data_bitrate=a.data_bitrate, serial=a.serial,
+            interface=a.interface, wait=a.wait, allow_loss=True)) for name in recording.used]
+        playback = stack.enter_context(Playback(recording, dict(enumerate(opened)),
+                                                max_late=a.max_late / 1000, serial=a.serial))
+        if a.wait_for_start:
+            gate = stack.enter_context(contextlib.closing(play_start.Gate(a.serial)))
+            say({"ready": True}, "ready, waiting for: ba2 play-start")
+            try:
+                other = gate.wait(a.start_timeout, playback.check_ready)
+            except TimeoutError:
+                raise Ba2Error(f"nobody started the playback within {a.start_timeout:g} s"
+                               ) from None
+            with other:
+                try:
+                    playback.start()
+                    answer = {"started": True, "frames": len(recording),
+                              "seconds": recording.seconds,
+                              "start_us": playback.result().start_us}
+                except Ba2Error as e:
+                    answer = {"error": str(e)}
+                with contextlib.suppress(OSError):
+                    other.sendall(json.dumps(answer).encode() + b"\n")
+            if "error" in answer:
+                raise Ba2Error(answer["error"])
+        else:
+            playback.start()
+        while not playback.over(0.2):
+            for c in opened:
+                c.clear()            # nobody reads them here
+        result = playback.wait(0.0)
+        say(result.as_dict(), str(result))
+        ok = True
+        for c in opened:
+            if c.lost:
+                say({"channel": c.name, "lost": c.lost}, f"{c.name}: {c.lost} frames lost")
+                ok = False
+        return 0 if ok else 1
+
+
 def _run(a: argparse.Namespace) -> int:
+    if a.command == "play":
+        return _play(a)
+    if a.command == "play-start":
+        try:
+            answer = play_start.start(a.serial)
+        except RuntimeError as e:
+            raise Ba2Error(str(e)) from e
+        print(json.dumps(answer) if a.json else
+              f"started: {answer['frames']} frames, {answer['seconds']:.3f} s")
+        return 0
+    if a.command == "play-stop":
+        with control.Board(a.serial) as board:
+            board.play_stop()
+        return 0
     if a.command == "devices":
         found = devices(a.interface)
         for d in found:

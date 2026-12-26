@@ -46,6 +46,9 @@ _Static_assert((OUT_BLOCKS * BLOCK_RECORDS) <= QUEUE_SIZE, "queue size");
 #define DEFAULT_LATE_US   100000U
 
 #define NO_CHANNEL        255U
+/* Of a packet, behind its checksum. */
+#define SUM_WORDS         ((sizeof(CAN_PlayPacket) - \
+                            offsetof(CAN_PlayPacket, records)) / 4U)
 
 typedef struct
 {
@@ -430,7 +433,7 @@ bool CAN_Play_PacketReceived(const uint8_t *data, uint32_t length)
     return true;   /* on its way when the playback ended */
   }
   if ((length != sizeof(*packet)) || (packet->magic != CAN_PLAY_MAGIC) ||
-      (packet->sum != Sum(packet->records, sizeof(packet->records) / 4U)))
+      (packet->sum != Sum(packet->records, SUM_WORDS)))
   {
     End(CAN_PLAY_BAD_PACKET, NO_CHANNEL, play.accepted);
   }

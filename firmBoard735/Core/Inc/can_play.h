@@ -44,8 +44,9 @@ typedef struct
   uint32_t magic;
   uint32_t id;            /* of the playback, from CAN_PlayConfig               */
   uint32_t first;         /* number of the first record, a multiple of 6        */
-  uint32_t sum;           /* rotate left by 1 and add, over the 120 words behind */
+  uint32_t sum;           /* rotate left by 1 and add, over all words behind */
   CAN_PlayRecord records[CAN_PLAY_PACKET_RECORDS]; /* zeros behind the last one */
+  uint32_t reserved[4];
 } CAN_PlayPacket;
 
 typedef struct
@@ -117,8 +118,8 @@ typedef struct
 } CAN_PlayStatus;
 
 _Static_assert(sizeof(CAN_PlayRecord) == 80U, "playback record ABI");
-_Static_assert(sizeof(CAN_PlayPacket) ==
-               (16U + (CAN_PLAY_PACKET_RECORDS * 80U)), "playback packet ABI");
+_Static_assert(sizeof(CAN_PlayPacket) == CAN_PLAY_PACKET_BYTES,
+               "a packet fills a USB packet, so that many can go in one transfer");
 _Static_assert(sizeof(CAN_PlayConfig) == 16U, "playback config ABI");
 _Static_assert(sizeof(CAN_PlayStatus) == 120U, "playback status ABI");
 

@@ -15,7 +15,10 @@ from .devices import Device, devices, open
 from .ecu import EmulatedEcu
 from .errors import Ba2Error, FramesLost, NotAcknowledged, NotReceived
 from .frame import Frame
+from .playback import Playback, PlaybackResult
+from .recording import Recording
 
 __all__ = ["Ba2Error", "Channel", "Database", "Device", "EmulatedEcu", "Frame",
-           "FramesLost", "LogEntry", "NotAcknowledged", "NotReceived", "Status", "Version",
+           "FramesLost", "LogEntry", "NotAcknowledged", "NotReceived", "Playback",
+           "PlaybackResult", "Recording", "Status", "Version",
            "devices", "errors", "open", "restart", "status", "version"]

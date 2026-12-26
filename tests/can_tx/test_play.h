@@ -41,8 +41,9 @@ static std::vector<uint8_t> PlayPacket(size_t first)
     memcpy(p.records[i].frame.data, f.msg.data, 64);
   }
   uint32_t w[124];
-  memcpy(w, p.records, sizeof(p.records));
-  for (uint32_t i = 0; i < 120; i++) { p.sum = ((p.sum << 1) | (p.sum >> 31)) + w[i]; }
+  static_assert(sizeof(p) == 512U, "");
+  memcpy(w, (uint8_t *)&p + 16, sizeof(w));
+  for (uint32_t i = 0; i < 124; i++) { p.sum = ((p.sum << 1) | (p.sum >> 31)) + w[i]; }
   return std::vector<uint8_t>((uint8_t *)&p, (uint8_t *)&p + sizeof(p));
 }
 static CAN_PlayStatus PlayFeed(void)

@@ -9,6 +9,7 @@ It tests the firmware that is on the board, without the J-Link:
   devices   BA2 is found, and which firmware it has
   send      `ba2 check`: J4 to J5, back and both at once, every frame compared
   signals   python/examples: signals by name, with a DBC and with an ARXML
+  playback  playback_check.py: BLF files played from BA2's RAM, every start time
   receive   can_suite.py: the frames of the CAN generator on J4 and J5
 
 After each part it asks BA2 for its error log. A part fails when BA2 lost frames,
@@ -167,6 +168,8 @@ def main():
                                 bitrate, data_bitrate)
             part(f"send at {only}", ["-m", "ba2", "check", "--only", only, "--frames",
                                      str(a.frames)], f"{log}.txt")
+            part(f"playback at {only}", [os.path.join(HERE, "playback_check.py"), "--only", only],
+                 f"playback-{only.replace('/', '-')}.txt")
         if port:
             quiet_generator(port, os.path.join(a.out, "signals-generator.log"),
                             *EXAMPLES_RATE)
