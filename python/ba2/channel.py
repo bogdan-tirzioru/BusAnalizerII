@@ -9,6 +9,7 @@ from collections.abc import Callable, Iterable, Mapping
 import can
 
 from .buserror import BusError
+from .control import STOPPED
 from .database import Database
 from .errors import Ba2Error, FramesLost, NotAcknowledged, NotReceived
 from .frame import Frame
@@ -18,6 +19,8 @@ from .length import duration
 MAX_WAITING = 1_000_000
 # Frames on their way at the same time. Linux takes 10 per channel, BA2 16.
 WINDOW = 8
+# Seconds that a frame can wait in the PC while a bus load is measured.
+LATE = 0.2
 
 
 class _Sent:
@@ -60,7 +63,7 @@ class Channel:
         self._on_the_way: collections.deque[_Sent] = collections.deque()
         self._failure: str | None = None
         self._closing = False
-        self._measured: list[Frame] | None = None
+        self._measured: list[tuple[float, Frame]] | None = None
         self._reader = threading.Thread(target=self._read, name=f"ba2 {name}", daemon=True)
         self._reader.start()
 
@@ -258,11 +261,19 @@ class Channel:
             self._check()
             self._measured = measured = []
             start = time.monotonic()
-            self._changed.wait_for(lambda: self._failure or self._closing, seconds)
+            # With exact times it also waits for the last frames, which come late.
+            self._changed.wait_for(lambda: self._failure or self._closing,
+                                   seconds + (LATE if self.exact_times else 0))
             elapsed = time.monotonic() - start
             self._measured = None
             self._check()
-        return sum(duration(f, self.bitrate, self.data_bitrate) for f in measured) / elapsed
+        if self.exact_times and measured:
+            # When they were on the bus counts, not when the PC got them. The fastest
+            # frame tells how BA2's clock and the one of the PC belong together.
+            start -= min(came - f.timestamp for came, f in measured)
+            measured = [(came, f) for came, f in measured if 0 <= f.timestamp - start < seconds]
+            elapsed = seconds
+        return sum(duration(f, self.bitrate, self.data_bitrate) for _, f in measured) / elapsed
 
     def _check_spec(self, message: str | int, signals) -> Callable[[Frame], bool]:
         if isinstance(message, str):
@@ -304,7 +315,7 @@ class Channel:
                 return
             with self._changed:
                 if self._measured is not None:
-                    self._measured.append(frame)
+                    self._measured.append((now, frame))
                 if not m.is_rx and self._on_the_way and self._on_the_way[0].frame == frame:
                     sent = self._on_the_way.popleft()
                     sent.time, sent.position = m.timestamp, self._count
@@ -334,8 +345,10 @@ class Channel:
                         "tells where (ba2 errors)", error.lost)))
                     self._count += 1
             self._changed.notify_all()
+        if error.stopped:
+            self._fail(f"{self.name}: {STOPPED}")
 
     def _fail(self, text: str) -> None:
         with self._changed:
-            self._failure = text
+            self._failure = self._failure or text      # the first one is the cause
             self._changed.notify_all()

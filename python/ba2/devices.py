@@ -114,7 +114,13 @@ def open(connector: str = "J4", *, bitrate: int = 1_000_000,
         try:                         # for the times in BA2's error log
             with control.Board(device.serial, wait=0.2) as board:
                 board.set_time()
+                stopped = board.status().stopped
         except Ba2Error:             # older firmware, or no rights: the log says "not set"
-            pass
+            stopped = False
+        if stopped:
+            bus.shutdown()
+            if on_close:
+                on_close()
+            raise Ba2Error(f"can't open {connector}: {control.STOPPED}")
     return Channel(bus, connector, timing.fd, listen_only, database, on_close, exact,
                    bitrate, data_bitrate, allow_loss)

@@ -1,6 +1,7 @@
 """The SocketCAN way: settings with a pretended /sys and `ip`, frames on vcan0."""
 import json
 import os
+import shutil
 import socket
 import stat
 import struct
@@ -130,6 +131,15 @@ def test_other_programs_are_not_cut_off(pc):
     assert pc.commands()[-1] == "link set dev can3 up"
     ba2.open("J5").close()                  # nobody else here
     assert pc.commands()[-1] == "link set dev can2 down"
+
+
+def test_ba2_is_gone_at_the_end(pc, monkeypatch):
+    j4, j5 = ba2.open("J4"), ba2.open("J5")
+    monkeypatch.setenv("FAKE_IP_FAILS", "1")
+    with pytest.raises(Ba2Error, match="can't set the bit rate"):
+        j5.close()                      # it is there, so this is another fault
+    shutil.rmtree(os.path.join(linux.SYS_NET, "can3"))
+    j4.close()
 
 
 def test_says_what_to_do_without_rights(pc, monkeypatch):

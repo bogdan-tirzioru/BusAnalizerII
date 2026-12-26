@@ -92,11 +92,14 @@ typedef struct
   uint8_t hyperram_faulty;
   uint8_t usb_state;        /* USBD_STATE_*                                   */
   uint8_t usb_high_speed;
-  uint8_t sending_off;      /* too hot                                        */
+  uint8_t condition;        /* HEALTH_TOO_HOT, HEALTH_STOPPED                 */
   uint32_t usb_restarts;
   uint32_t console_lost;    /* messages                                       */
   Health_Channel channel[2];     /* 0 = J4, 1 = J5                            */
 } Health_Status;
+
+#define HEALTH_TOO_HOT  0x01U    /* sending is off                            */
+#define HEALTH_STOPPED  0x02U    /* after a fault, the main loop doesn't run  */
 
 _Static_assert(sizeof(Health_Version) == 88U, "version ABI");
 _Static_assert(sizeof(Health_Channel) == 52U, "channel status ABI");

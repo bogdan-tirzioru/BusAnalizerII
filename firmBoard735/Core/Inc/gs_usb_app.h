@@ -24,6 +24,9 @@ bool GS_USB_App_IsConfigured(void);
 /* Once a second: does the PC still talk to BA2 and collect its frames? */
 void GS_USB_App_Supervise(void);
 uint32_t GS_USB_App_Restarts(void);
+/* Over and over after a fault, when the main loop doesn't run any more: tells
+ * each open channel that no frames will come. */
+void GS_USB_App_StoppedPoll(void);
 /* Answers a pending GS_USB_BA2_READ request (can_buffers.c). */
 void GS_USB_App_SendRecords(uint8_t *data, uint32_t bytes);
 

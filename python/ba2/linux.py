@@ -154,7 +154,12 @@ def open_bus(name: str, timing: Timing, listen_only: bool
 
         def on_close() -> None:      # BA2 leaves the bus and drops unsent frames
             if not _in_use(name):
-                _set(name, [down])
+                try:
+                    _set(name, [down])
+                except Ba2Error:
+                    # Gone after a restart or unplugged: the channel has told that.
+                    if os.path.exists(os.path.join(SYS_NET, name)):
+                        raise
     try:
         bus = can.Bus(interface="socketcan", channel=name, fd=timing.fd,
                       receive_own_messages=True)

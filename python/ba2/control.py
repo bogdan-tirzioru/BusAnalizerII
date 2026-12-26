@@ -37,6 +37,8 @@ ACTIONS = ("reported", "BA2 stopped", "BA2 restarted", "part restarted", "data d
 STAGES = ("start", "CAN", "USB", "HyperRAM buffers", "SD card", "reports")
 STATES = ("active", "warning", "passive", "bus-off", "stopped")
 
+STOPPED = ("BA2 stopped after a fault and is not on the bus any more. `ba2 errors` tells why, "
+           "`ba2 restart` starts it again")
 OLD = "its firmware is older than this function, flash a newer one"
 
 
@@ -131,6 +133,7 @@ class Status:
     hyperram_faulty: bool
     high_speed: bool
     sending_off: bool        # BA2 is too hot
+    stopped: bool            # after a fault, only restart helps
     usb_restarts: int
     console_lost: int
     channels: dict[str, ChannelStatus]
@@ -141,6 +144,8 @@ class Status:
     def problems(self) -> list[str]:
         """What is wrong now or was since BA2 started."""
         out = []
+        if self.stopped:
+            out.append(STOPPED)
         if self.hyperram_faulty:
             out.append("the HyperRAM is faulty")
         for what, n in (("copy errors", self.hyperram_copy_errors),
@@ -202,7 +207,7 @@ class Status:
         errors, utc_low, utc_high, zone = v[19:23]
         mv, mv_min, mv_max, t, t_min, t_max, load, usb_load = v[23:31]
         loop, q_used, q_max, q_size, b_used, b_max, b_size, copy, damaged, test = v[31:41]
-        faulty, _, high_speed, sending_off, usb_restarts, console_lost = v[41:47]
+        faulty, _, high_speed, condition, usb_restarts, console_lost = v[41:47]
         channels = {name: ChannelStatus.unpack(raw, size + n * one)
                     for n, name in enumerate(("J4", "J5"))}
         utc = utc_high << 32 | utc_low
@@ -213,7 +218,8 @@ class Status:
                    (t / 10, t_min / 10, t_max / 10) if mv else None,
                    load / 1000, usb_load / 1000, loop / 1000, (q_used, q_max, q_size),
                    (b_used, b_max, b_size), copy, damaged, test, bool(faulty),
-                   bool(high_speed), bool(sending_off), usb_restarts, console_lost,
+                   bool(high_speed), bool(condition & 1), bool(condition & 2),
+                   usb_restarts, console_lost,
                    {n: c for n, c in channels.items() if c})
 
 

@@ -8,8 +8,9 @@ State: 2026-12-26. Tested on the board, Windows 11 and the J-Link: crashes and h
 100 % load at 1M/5M (0 of 860,000 frames lost, processor load 44 %), 92,630 frames per channel lost
 on purpose and all of them reported, bus-off 48 times, bus load within 0.2 points. The production build
 restarted 20 of 20 times by command, about 1 s each, and ran 77 minutes at 50 % load: 9.9 million
-frames per channel, none lost. **Not yet tested: Linux, faults of the HyperRAM and the supply on the
-board, a 72 h run.**
+frames per channel, none lost. On Linux: the Jenkins profiles and the station test, bus states, bus-off
+18 times, a real loss of 780,550 frames reported exactly, crashes and hangs in both builds. **Not yet
+tested: faults of the HyperRAM and the supply on the board, a 72 h run.**
 
 ## Ask BA2
 
@@ -37,6 +38,9 @@ board, a 72 h run.**
 | Interrupts hang too | Nothing answers. Use the debugger or unplug it | The watchdog restarts it after 4 s |
 | Start fails 3 times in a row | | Next tries once a minute |
 | A part fails | Stops | Restarts the part, and BA2 if that isn't enough |
+
+A program that has a channel open hears of the stop: the next call fails with `BA2 stopped after a
+fault`, and so does opening a channel on a stopped BA2. Linux shows the interface as `BUS-OFF`.
 
 Neither hides an error: each one is in the error log, with what BA2 did about it. `version` tells
 which build it is, so a station can refuse the wrong one.
@@ -85,9 +89,11 @@ in `channel.lost`. Bus errors never fail a test by themselves: see `channel.bus_
 `channel.states` (how often it got into each).
 
 **On Linux:** `candump -e can0`. Bus states always come. Single bus errors come after
-`ip link set can0 type can ... berr-reporting on`, at most one report per frame of the bus.
+`ip link set can0 type can ... berr-reporting on`, at most about 1000 a second for each channel.
 `ip -details -statistics link show can0` shows the state and the counters. A loss also counts as
-`rx_over_errors`.
+`rx_over_errors`. The column `bus-errors` of `ip` stays 0, because the Linux driver doesn't count them:
+`ba2 status` has the number. Older versions of `candump` print `Error class 0x2a8 is invalid`; the frame
+is right, they only don't know the counter flag.
 
 The state belongs to the session: the error counters of an earlier one are cleared when both channels
 were off, and not reported otherwise. Only a channel that sends while the other one stays open can
@@ -99,7 +105,8 @@ damaged block can't tell what was in it.
 ## Bus load
 
 The PC adds up the exact length of each frame, with its stuff bits and at both bit rates. Frames
-destroyed by a bus error aren't in it.
+destroyed by a bus error aren't in it. The time on the bus counts, not when the PC got the frame, if BA2
+sends exact times.
 
 ## Limits
 

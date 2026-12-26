@@ -875,6 +875,41 @@ static void TestPcStall(void)
 
 #endif
 
+#if TEST_HYPERRAM
+/* After a fault each open channel hears once that BA2 stopped. */
+static void TestStopped(void)
+{
+  auto stopped = [](int ch)
+  {
+    size_t n = 0;
+    for (const Fault &f : host[ch].errors)
+    {
+      n += f.id == (GS_CAN_ERR_BUSOFF | GS_CAN_ERR_CNT) && f.data[0] == GS_CAN_ERR_BA2_STOPPED;
+    }
+    return n;
+  };
+  auto wait = [](int polls) { while (polls-- > 0) { GS_USB_App_StoppedPoll(); Advance(10); } };
+
+  hUsbDeviceHS.dev_state = USBD_STATE_CONFIGURED;
+  Down(0); Down(1); Run(5);
+  want_times = true;
+  CHECK(Up(0, true, true) == USBD_OK); Run(5); Forget();
+  pc_reads = false;                     /* frames are on their way to the PC */
+  for (int i = 0; i < 20; i++) { Receive(&can[0], Next(true, 0x140)); Advance(80); Loop(); }
+  wait(100);
+  CHECK(stopped(0) == 0U);
+  pc_reads = true; wait(500);
+  CHECK(stopped(0) == 1U && host[0].got.size() >= 1U && host[1].errors.empty());
+  CHECK(Up(1, true, true) == USBD_OK); wait(500);     /* opened too late */
+  CHECK(stopped(0) == 1U && stopped(1) == 1U);
+  Down(1); wait(500); CHECK(host[1].errors.empty());
+  uint32_t v;
+  CHECK(Ask(0xC1, GS_USB_BREQ_GET_STATE, 0, 12) == USBD_OK && ctl_size == 12U);
+  memcpy(&v, ctl_data, 4); CHECK(v == CAN_BUS_STOPPED);
+  printf("stopped after a fault: every open channel hears it once\n");
+}
+#endif
+
 int main(int argc, char **)
 {
   verbose = argc > 1;
@@ -922,6 +957,9 @@ int main(int argc, char **)
   printf("receive-only build: refuses to send, receives as before\n");
 #endif
   TestUsbDead();
+#if TEST_HYPERRAM
+  TestStopped();                        /* the last one: there is no way back */
+#endif
   printf("can_tx: all tests passed\n");
   return 0;
 }

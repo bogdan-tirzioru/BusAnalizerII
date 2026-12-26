@@ -87,6 +87,11 @@ static GS_USB_HostFrame error_frame;
 static bool error_waits;
 static uint64_t error_told_at;
 static uint32_t error_time_us;
+/* After a fault: its own frames, those above may be on their way. */
+static bool stopped;
+static bool tell_stopped[GS_APP_CHANNELS];
+__ALIGN_BEGIN static GS_USB_TimedHostFrame stopped_frames[GS_APP_CHANNELS]
+    __ALIGN_END;
 #endif
 
 static const char *const channel_names[2] = { "J4", "J5" };
@@ -107,6 +112,14 @@ void GS_USB_App_GetState(uint8_t channel, GS_USB_DeviceState *state)
   uint8_t tec;
   uint8_t rec;
 
+#if BA2_HYPERRAM_BUFFERS
+  if (stopped)
+  {
+    (void)memset(state, 0, sizeof(*state));
+    state->state = (uint32_t)CAN_BUS_STOPPED;
+    return;
+  }
+#endif
   state->state = (uint32_t)CAN_Sniffer_GetBusState(
       GS_App_SnifferChannel(channel), &tec, &rec);
   state->txerr = tec;
@@ -146,6 +159,17 @@ bool GS_USB_App_QueueControl(uint8_t request, uint8_t channel,
     {
       return false;
     }
+#if BA2_HYPERRAM_BUFFERS
+    if (stopped)
+    {
+      /* Who opens a channel now hears it too. */
+      tell_stopped[channel] = (mode.mode == GS_CAN_MODE_START);
+#if GS_USB_FRAME_TIMES
+      send_times[channel] = (mode.flags & GS_CAN_MODE_HW_TIMESTAMP) != 0U;
+#endif
+      return true;
+    }
+#endif
   }
   else if ((request != GS_USB_BREQ_BITTIMING) &&
            (request != GS_USB_BREQ_DATA_BITTIMING))
@@ -153,6 +177,12 @@ bool GS_USB_App_QueueControl(uint8_t request, uint8_t channel,
     return false;
   }
 
+#if BA2_HYPERRAM_BUFFERS
+  if (stopped)
+  {
+    return true;
+  }
+#endif
   if ((ctrl_head - ctrl_tail) >= GS_APP_CTRL_QUEUE)
   {
     ctrl_overflows++;
@@ -767,6 +797,48 @@ static bool GS_App_SendError(GS_USB_HostFrame *tx_frame)
   return true;
 }
 #endif
+
+void GS_USB_App_StoppedPoll(void)
+{
+#if BA2_HYPERRAM_BUFFERS
+  for (uint8_t ch = 0U; ch < GS_APP_CHANNELS; ch++)
+  {
+    GS_USB_HostFrame *frame = &stopped_frames[ch].frame;
+    uint32_t length = GS_USB_CLASSIC_HOST_FRAME_SIZE;
+
+    if (!stopped)
+    {
+      tell_stopped[ch] = told[ch].up;
+    }
+    if (!tell_stopped[ch])
+    {
+      continue;
+    }
+    (void)memset(&stopped_frames[ch], 0, sizeof(stopped_frames[ch]));
+    frame->echo_id = GS_HOST_FRAME_ECHO_ID_RX;
+    frame->can_id = GS_CAN_ERR_FLAG | GS_CAN_ERR_BUSOFF | GS_CAN_ERR_CNT;
+    frame->can_dlc = GS_CAN_ERR_DLC;
+    frame->channel = ch;
+    frame->data[0] = GS_CAN_ERR_BA2_STOPPED;
+#if GS_USB_FRAME_TIMES
+    if (send_times[ch])
+    {
+      uint32_t time_us = CAN_Buffers_UsbMarker();
+
+      (void)memcpy((uint8_t *)frame + length, &time_us, sizeof(time_us));
+      length += GS_USB_FRAME_TIME_SIZE;
+    }
+#endif
+    /* Refused while frames from before wait for the PC. */
+    if (USBD_GS_USB_Transmit(&hUsbDeviceHS, (uint8_t *)frame, length) ==
+        USBD_OK)
+    {
+      tell_stopped[ch] = false;
+    }
+  }
+  stopped = true;
+#endif
+}
 
 /* The PC must have collected something within this time, while frames wait. */
 #define USB_NOT_READ_S   5U

@@ -44,6 +44,7 @@ extern FDCAN_HandleTypeDef hfdcan3;
 static volatile uint32_t restart_in_ms;
 static volatile uint32_t loop_passes;
 static bool in_main_loop;
+static bool stopped;                 /* after a fault */
 static bool counted_as_good;
 static uint32_t main_loop_tick;
 static CPU_LoadStats cpu;
@@ -443,6 +444,7 @@ void Health_Tick(void)
 void Health_StoppedStart(void)
 {
   in_main_loop = false;   /* it is known that it does not run */
+  stopped = true;
 }
 
 void Health_StoppedPoll(bool millisecond)
@@ -458,6 +460,9 @@ void Health_StoppedPoll(bool millisecond)
   {
     HAL_PCD_IRQHandler(&hpcd_USB_OTG_HS);
   }
+#if BA2_CAN_HOST_CONTROLLED
+  GS_USB_App_StoppedPoll();
+#endif
 #endif
   Console_PollInput();
   Health_Console();
@@ -548,7 +553,8 @@ void Health_GetStatus(Health_Status *s)
   s->hyperram_faulty = hyperram.faulty ? 1U : 0U;
   s->usb_state = hUsbDeviceHS.dev_state;
   s->usb_high_speed = (hUsbDeviceHS.dev_speed == USBD_SPEED_HIGH) ? 1U : 0U;
-  s->sending_off = power.too_hot ? 1U : 0U;
+  s->condition = (uint8_t)((power.too_hot ? HEALTH_TOO_HOT : 0U) |
+                           (stopped ? HEALTH_STOPPED : 0U));
 #if BA2_CAN_HOST_CONTROLLED
   s->usb_restarts = GS_USB_App_Restarts();
 #endif
@@ -558,6 +564,11 @@ void Health_GetStatus(Health_Status *s)
   {
     CAN_Sniffer_GetHealth((i == 0U) ? CAN_SNIFFER_CHANNEL_2
                                     : CAN_SNIFFER_CHANNEL_1, &s->channel[i]);
+    if (stopped)
+    {
+      s->channel[i].started = 0U;
+      s->channel[i].state = (uint8_t)CAN_BUS_STOPPED;
+    }
   }
 #endif
 }
@@ -635,6 +646,10 @@ static void PrintStatus(void)
   Clock_Format(Clock_UtcSeconds(), time);
   Console_Printf("Running for  : %lu s, %s\r\n",
                  (unsigned long)(s.uptime_ms / 1000U), time);
+  if ((s.condition & HEALTH_STOPPED) != 0U)
+  {
+    Console_Printf("STOPPED after a fault, see errors. reset starts BA2 again\r\n");
+  }
   PrintReset();
   if (s.supply_mv == 0U)
   {

@@ -109,6 +109,8 @@ enum
 #define GS_CAN_ERR_RESTARTED         0x00000100UL
 #define GS_CAN_ERR_CNT               0x00000200UL  /* TEC, REC in data[6], [7] */
 #define GS_CAN_ERR_DLC               8U
+/* BA2 only: data[0] of a bus-off frame when BA2 stopped after a fault. */
+#define GS_CAN_ERR_BA2_STOPPED       0xBAU
 /* ... data[1] ... */
 #define GS_CAN_ERR_RX_WARNING        0x04U
 #define GS_CAN_ERR_TX_WARNING        0x08U

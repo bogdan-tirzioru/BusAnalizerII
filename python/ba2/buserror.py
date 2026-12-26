@@ -4,6 +4,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 CRTL, PROT, ACK, BUSOFF, BUSERROR, RESTARTED, CNT = 0x04, 0x08, 0x20, 0x40, 0x80, 0x100, 0x200
+BA2_STOPPED = 0xBA            # in data[0] of a bus-off frame
 OVERFLOW, WARNING, PASSIVE = 0x01, 0x04 | 0x08, 0x10 | 0x20
 
 
@@ -13,6 +14,7 @@ class BusError:
     state: str | None = None      # the bus state from now on, None = as before
     text: str = ""                # what was wrong on the bus, "" = nothing
     timestamp: float = 0.0
+    stopped: bool = False         # BA2 had a fault, no more frames will come
 
     @classmethod
     def decode(cls, can_id: int, data: bytes, timestamp: float = 0.0) -> BusError:
@@ -36,4 +38,4 @@ class BusError:
             elif data[3] == 0x08:
                 kinds.append("checksum")
             text = " and ".join(kinds or ["unknown"]) + " error"
-        return cls(0, state, text, timestamp)
+        return cls(0, state, text, timestamp, bool(can_id & BUSOFF) and data[0] == BA2_STOPPED)

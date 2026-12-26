@@ -139,8 +139,7 @@ with ba2.EmulatedEcu("network.dbc", data_bitrate=2_000_000) as ecu:
   needed at the end.
 
 [examples/test_emulated_ecu.py](examples/test_emulated_ecu.py) tests all of it with both
-boards. It passed on Windows on 2026-12-26: three runs with 52 tests each, none failed. It has not
-run on Linux with the boards yet. With BA2's exact times an answer that was set to 20 ms comes 20.1 to
+boards. It passed on Windows (three runs with 52 tests each, none failed) and on Linux on 2026-12-26. With BA2's exact times an answer that was set to 20 ms comes 20.1 to
 20.3 ms after the start of the request. With older firmware the times come from the PC, which saw it
 after 11 to 31 ms. `ba2 ecu status` sends a single command to BA1.
 

@@ -20,7 +20,7 @@ class FakeWay:
 
     def __init__(self):
         self.boots, self.time, self.away, self.lost = 1, None, 0, 0
-        self.hyperram_faulty = 0
+        self.hyperram_faulty = self.condition = 0
         self.log = [entry(1, 0, 1, 0, 4, 2)]
         self.old_firmware = False
 
@@ -49,7 +49,7 @@ class FakeWay:
             return struct.pack(control.Status.FORMAT, b"BA2S", 1, 260, 1000, self.boots, 5, 0, 7000,
                                *resets, len(self.log), utc & 0xFFFFFFFF, utc >> 32, 60, 3300, 3290,
                                3310, 455, 300, 460, 512, 100, 250, 1, 2, 4096, 3, 4, 87808, 0, 0, 0,
-                               self.hyperram_faulty, 3, 1, 0, 0, 0) + channels
+                               self.hyperram_faulty, 3, 1, self.condition, 0, 0) + channels
         if (kind, request) == (0xC0, 0x67):
             assert length == 256
             return b"".join(self.log[::-1][value:value + 8])
@@ -66,6 +66,16 @@ def board(monkeypatch):
     way = FakeWay()
     monkeypatch.setattr(control, "_connect", way.connect)
     return way
+
+
+def test_condition(board):
+    assert ba2.status().problems == []
+    board.condition = 1
+    assert ba2.status().sending_off and not ba2.status().stopped
+    board.condition = 2
+    s = ba2.status()
+    assert s.stopped and not s.sending_off
+    assert "PROBLEM: BA2 stopped after a fault" in str(s)
 
 
 def test_version(board):

@@ -175,6 +175,17 @@ def test_lost_connection(fake):
             call()
 
 
+def test_stopped_after_a_fault(fake):
+    bus, channel = fake
+    bus.queue += [frame(5), error(0x240, 0xBA)]
+    assert channel.receive().id == 5         # what came before still counts
+    for _ in range(2):
+        with pytest.raises(Ba2Error, match="J4: BA2 stopped after a fault.*ba2 restart"):
+            channel.receive()
+        bus.broken = OSError("unplugged")    # by the restart: not the cause
+        time.sleep(0.05)
+
+
 def error(can_id, *data):
     return can.Message(arbitration_id=can_id, data=bytes(data).ljust(8, b"\0"),
                        is_error_frame=True)
@@ -243,6 +254,28 @@ def test_bus_load(pair):
     finally:
         stop.set()
         thread.join()
+
+
+def test_bus_load_counts_the_time_on_the_bus():
+    """Frames that waited in the PC come all at once, and the last ones late."""
+    bus = FakeBus()
+    with Channel(bus, "J4", exact_times=True) as channel:
+        clock = time.monotonic() - 1000      # BA2's own clock
+
+        def traffic(n):                      # 112 us each, every 224 us: 50 %
+            return can.Message(arbitration_id=0x555, is_extended_id=False, data=b"\x55" * 8,
+                               timestamp=n * 224e-6)
+        n = int((time.monotonic() - clock) / 224e-6) - 2000                     # 0.45 s wait already
+
+        def recv(timeout):
+            nonlocal n
+            if n * 224e-6 > time.monotonic() - clock:
+                time.sleep(0.001)
+                return None
+            n += 1
+            return traffic(n - 1)
+        bus.recv = recv
+        assert channel.load(0.5) == pytest.approx(0.5, abs=0.02)
 
 
 def test_nobody_reads(fake, monkeypatch):
