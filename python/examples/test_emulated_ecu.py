@@ -72,8 +72,10 @@ def test_answer_time(tester, engine):
         times.append(tester.wait_for("EngineStatus").timestamp - sent.timestamp)
     times.sort()
     print(f"answer after {times[0] * 1000:.2f} to {times[-1] * 1000:.2f} ms")
-    # The times come from the PC, which may be busy for a moment. So the middle counts.
-    assert 0.018 < times[25] < 0.023
+    if tester.exact_times:
+        assert 0.020 < times[0] and times[-1] < 0.021       # from the start of the request
+    else:       # times of the PC, which may be busy for a moment. So the middle counts.
+        assert 0.018 < times[25] < 0.023
 
 
 def test_cyclic_message(tester, engine, settings):

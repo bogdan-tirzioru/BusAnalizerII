@@ -146,6 +146,10 @@ int main(void)
 
   /* Compensate high-speed GPIO output impedance across process/voltage/temperature. */
   HAL_EnableCompensationCell();
+#if BA2_ENABLE_CAN
+  /* Before USB: the PC may ask for the time as soon as it sees BA2. */
+  CAN_Sniffer_StartTime();
+#endif
 
   /* USER CODE END SysInit */
 

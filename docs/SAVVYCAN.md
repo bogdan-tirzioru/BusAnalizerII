@@ -113,8 +113,8 @@ connections** in **File > Preferences**. Step 1 is still needed first.
 | Show signal names and values | load a DBC in **File > DBC File Manager**, then tick **Interpret Frames** |
 
 In the **Type** column, `D` is a data frame sent as CAN FD and `DB` is CAN FD
-with bit rate switch. Time stamps are the PC's arrival times, because BA2 sends
-none yet. Don't use them for exact timing between frames.
+with bit rate switch. Time stamps are the PC's arrival times. Don't use them for
+exact timing between frames, see [FRAME_TIMES.md](FRAME_TIMES.md).
 
 ## 4. Save and reload
 

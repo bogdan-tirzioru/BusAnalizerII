@@ -17,6 +17,9 @@ from .frame import FD_LENGTHS, Frame
 BIT_RATES = ((1_000_000, None), (1_000_000, 2_000_000), (500_000, None), (1_000_000, 5_000_000))
 
 TOO_MANY = 100      # frames from another node, enough to see that there is one
+# J4 and J5 see the same frame at the same moment and BA2 has one clock, which
+# counts whole microseconds.
+MAX_TIME_ERROR_US = 5
 
 
 @dataclass
@@ -27,6 +30,8 @@ class Result:
     frames: int
     seconds: float
     problems: list[str] = field(default_factory=list)
+    # Largest difference between the times of J4 and J5, None = not measured by BA2
+    time_error_us: float | None = None
 
     @property
     def ok(self) -> bool:
@@ -40,6 +45,8 @@ class Result:
             f"FD {self.bitrate // 1000}k/{self.data_bitrate // 1000}k"
         text = f"{'PASS' if self.ok else 'FAIL'} {rate}, {self.direction}: {self.frames} frames " \
                f"in {self.seconds:.1f} s"
+        if self.time_error_us is not None:
+            text += f", times of J4 and J5 within {self.time_error_us:.1f} us"
         return "\n".join([text, *(f"     {p}" for p in self.problems)])
 
 
@@ -90,27 +97,37 @@ def _receive(channel: Channel, count: int) -> list[Frame]:
 
 
 def _run(channels: dict[str, Channel], senders: tuple[str, ...], count: int, fd: bool
-         ) -> tuple[float, list[str]]:
+         ) -> tuple[float, list[str], float | None]:
     frames = {name: make_frames(name, count, fd) for name in senders}
     problems = []
+    sent: dict[str, list[Frame]] = {}
+    errors = []
     for c in channels.values():
         c.clear()
     start = time.monotonic()
     with ThreadPoolExecutor(len(senders)) as pool:
-        jobs = [pool.submit(channels[s].send_all, frames[s]) for s in senders]
-        for job in jobs:
+        jobs = {s: pool.submit(channels[s].send_all, frames[s]) for s in senders}
+        for name, job in jobs.items():
             try:
-                job.result()
+                sent[name] = job.result()
             except NotAcknowledged as e:
                 problems.append(str(e))
     seconds = time.monotonic() - start
     for name, channel in channels.items():
         other = next(n for n in channels if n != name)
         expected = frames.get(other, [])
-        problems += compare(f"{name} from {other}", expected, _receive(channel, len(expected)))
+        received = _receive(channel, len(expected))
+        wrong = compare(f"{name} from {other}", expected, received)
+        problems += wrong
+        if other in sent and not wrong and all(c.exact_times for c in channels.values()):
+            errors += [abs(a.timestamp - b.timestamp) * 1e6
+                       for a, b in zip(sent[other], received, strict=True)]
         if channel.error_frames:
             problems.append(f"{name}: {channel.error_frames} error frames")
-    return seconds, problems
+    error = round(max(errors), 1) if errors else None
+    if error is not None and error > MAX_TIME_ERROR_US:
+        problems.append(f"J4 and J5 give the same frame times that differ by {error} us")
+    return seconds, problems, error
 
 
 def check(frames: int = 500, bit_rates=BIT_RATES, **options) -> Iterator[Result]:
@@ -121,7 +138,7 @@ def check(frames: int = 500, bit_rates=BIT_RATES, **options) -> Iterator[Result]
         with open("J4", **settings) as j4, open("J5", **settings) as j5:
             for direction, senders in (("J4 to J5", ("J4",)), ("J5 to J4", ("J5",)),
                                        ("both at once", ("J4", "J5"))):
-                seconds, problems = _run({"J4": j4, "J5": j5}, senders, frames,
-                                         data_bitrate is not None)
+                seconds, problems, time_error = _run({"J4": j4, "J5": j5}, senders, frames,
+                                                     data_bitrate is not None)
                 yield Result(bitrate, data_bitrate, direction, frames * len(senders),
-                             round(seconds, 3), problems)
+                             round(seconds, 3), problems, time_error)

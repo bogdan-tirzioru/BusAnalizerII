@@ -75,6 +75,7 @@ static struct
   uint32_t stage_read;
   uint32_t stage_pos;
   uint32_t stage_size[STAGE_COUNT];
+  uint32_t marker_us; /* time of the last event record read */
 } usb;
 
 static struct
@@ -318,21 +319,28 @@ static void Requests_Apply(void)
 
 /* ---- copies ------------------------------------------------------------ */
 
+/* Loses a batch. If an event record is among it, everything up to the next one
+ * goes too: without the time in it the frames behind it could be dated wrong. */
 static uint32_t LoseRecords(CAN_CaptureReader reader)
 {
-  uint32_t count = 0U;
-  const CAN_SnifferFrame *run = CAN_CaptureBuffer_PeekRun(reader, &count);
+  uint32_t run = 0U;
   uint32_t frames = 0U;
+  bool marker_lost = false;
+  const CAN_SnifferFrame *record;
 
-  count = Min(count, BATCH_RECORDS);
-  for (uint32_t i = 0U; i < count; i++)
+  for (uint32_t n = 0U;
+       (record = CAN_CaptureBuffer_PeekRun(reader, &run)) != NULL; n++)
   {
-    if ((run[i].flags & CAN_FRAME_FLAG_EVENT) == 0U)
+    bool event = (record->flags & CAN_FRAME_FLAG_EVENT) != 0U;
+
+    if ((n >= BATCH_RECORDS) && (event || !marker_lost))
     {
-      frames++;
+      break;
     }
+    marker_lost = marker_lost || event;
+    frames += event ? 0U : 1U;
+    CAN_CaptureBuffer_Advance(reader, 1U);
   }
-  CAN_CaptureBuffer_Advance(reader, count);
   return frames;
 }
 
@@ -761,8 +769,21 @@ const CAN_SnifferFrame *CAN_Buffers_UsbPeek(void)
     {
       return frame;
     }
+    {
+      CAN_EventRecord event;
+
+      (void)memcpy(&event, frame, sizeof(event));
+      usb.marker_us = (uint32_t)event.time_us;
+    }
     CAN_Buffers_UsbRelease();
   }
+}
+
+uint32_t CAN_Buffers_UsbTime(const CAN_SnifferFrame *frame)
+{
+  /* 5 ms on top for the frames that arrive while the FIFO is emptied. */
+  return CAN_Sniffer_FullTime(frame->timestamp,
+                              usb.marker_us + CAN_SNIFFER_MARKER_US + 5000U);
 }
 
 void CAN_Buffers_UsbRelease(void)

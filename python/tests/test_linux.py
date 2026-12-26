@@ -1,9 +1,12 @@
 """The SocketCAN way: settings with a pretended /sys and `ip`, frames on vcan0."""
 import json
 import os
+import socket
 import stat
+import struct
 import subprocess
 import sys
+import time
 
 import can
 import pytest
@@ -158,14 +161,43 @@ def test_data_rate_settings_are_compared():
     assert not Timing(1_000_000).is_set(info, False)
 
 
+def test_times_of_ba2(pc, monkeypatch):
+    used = []
+    monkeypatch.setattr(linux, "_use_exact_times", used.append)
+    with ba2.open("J4") as j4:
+        assert not j4.exact_times and used == []
+    monkeypatch.setattr(linux, "has_exact_times", lambda name: name == "can3")
+    with ba2.open("J4") as j4:
+        assert j4.exact_times and used == [j4.bus]
+
+
+def test_an_interface_without_times():
+    assert linux.has_exact_times("lo") is False
+    assert linux.has_exact_times("nothing") is False
+
+
+def test_the_time_of_ba2_counts():
+    def both(*times):
+        return [(socket.SOL_SOCKET, linux.SO_TIMESTAMPING, struct.pack("@6l", *times))]
+
+    def one(*time):
+        return [(socket.SOL_SOCKET, linux.SO_TIMESTAMPNS, struct.pack("@2l", *time))]
+    assert linux._exact_time(both(100, 7, 0, 0, 99, 5000)) == one(99, 5000)
+    assert linux._exact_time(both(100, 7, 0, 0, 0, 0)) == one(100, 7)
+    assert linux._exact_time([]) == []
+
+
 @pytest.mark.skipif(not os.path.exists("/sys/class/net/vcan0"), reason="needs vcan0")
-def test_real_socketcan():
+@pytest.mark.parametrize("exact", [False, True])
+def test_real_socketcan(exact):
     """Two channels through the CAN sockets of Linux."""
     subprocess.run(["ip", "link", "show", "vcan0"], check=True)
 
     def channel(name):
-        return Channel(can.Bus(interface="socketcan", channel="vcan0", fd=True,
-                               receive_own_messages=True), name, fd=True)
+        bus = can.Bus(interface="socketcan", channel="vcan0", fd=True, receive_own_messages=True)
+        if exact:       # vcan0 has no times of its own, so those of Linux must come
+            linux._use_exact_times(bus)
+        return Channel(bus, name, fd=True)
     assert not linux._in_use("vcan0")
     with channel("J4") as j4, channel("J5") as j5:
         assert linux._in_use("vcan0")
@@ -173,5 +205,5 @@ def test_real_socketcan():
         assert compare("confirmed", frames, j4.send_all(frames)) == []
         assert compare("received", frames, [j5.receive() for _ in frames]) == []
         assert j4.receive(0.05) is None
-        j5.send(0x200, b"\1")
+        assert abs(j5.send(0x200, b"\1").timestamp - time.time()) < 1
         assert j4.receive() == Frame(0x200, b"\1")

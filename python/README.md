@@ -92,7 +92,9 @@ Good to know:
   before the bus gets another bit rate.
 - **Several programs** can use a channel at once on Linux, with the same settings.
   Other settings are refused while a program uses it.
-- **Times** come from the clock of the PC, not from BA2 (F10).
+- **Times** (`frame.timestamp`) are measured by BA2 to 1 µs, also those of sent frames, see
+  [docs/FRAME_TIMES.md](../docs/FRAME_TIMES.md). With older firmware they come from the PC;
+  `channel.exact_times` tells which.
 - All errors are `ba2.Ba2Error`. Everything else of python-can is at `channel.bus`.
 
 ## An emulated ECU
@@ -132,8 +134,9 @@ with ba2.EmulatedEcu("network.dbc", data_bitrate=2_000_000) as ecu:
 
 [examples/test_emulated_ecu.py](examples/test_emulated_ecu.py) tests all of it with both
 boards. It passed on Windows on 2026-12-26: three runs with 52 tests each, none failed. It has not
-run on Linux with the boards yet. The PC saw an answer that was set to 20 ms after 11 to 31 ms,
-because the times come from the PC (F10). So don't test single answers more closely than that. `ba2 ecu status` sends a single command to BA1.
+run on Linux with the boards yet. With BA2's exact times an answer that was set to 20 ms comes 20.1 to
+20.3 ms after the start of the request. With older firmware the times come from the PC, which saw it
+after 11 to 31 ms. `ba2 ecu status` sends a single command to BA1.
 
 ## Command
 
@@ -146,7 +149,7 @@ ba2 check
 ```
 
 `ba2 check` sends all kinds of frames from J4 to J5, back, and both at once, at
-classic 1M, FD 1M/2M, classic 500k and FD 1M/5M, and compares every frame. J4 and
+classic 1M, FD 1M/2M, classic 500k and FD 1M/5M, and compares every frame and its times. J4 and
 J5 must be on one bus with nobody else sending, so stop the CAN generator first.
 
 `--json` gives one JSON object per line. Exit code 0 = all right, 1 = failed, 2 =

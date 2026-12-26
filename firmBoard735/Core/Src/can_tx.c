@@ -346,6 +346,8 @@ void CAN_Tx_PushSent(uint8_t channel, uint32_t max, const uint16_t *before)
     ch->have_event = false;
     frame = &GetEntry(ch, ch->done)->echo.frame;
     frame->timestamp = (uint16_t)ch->event.TxTimestamp;
+    GetEntry(ch, ch->done)->echo.time_us = CAN_Sniffer_FullTime(
+        frame->timestamp, (uint32_t)CAN_Sniffer_GetTimeUs());
     GetEntry(ch, ch->done)->state = ENTRY_SENT;
     ch->done++;
     ch->loaded--;

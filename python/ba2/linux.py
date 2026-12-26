@@ -1,11 +1,13 @@
 """BA2 through SocketCAN: the Linux driver makes it can0, can1 and so on."""
 from __future__ import annotations
 
+import ctypes
 import glob
 import json
 import os
 import shlex
 import socket
+import struct
 import subprocess
 from collections.abc import Callable
 
@@ -18,6 +20,12 @@ SYS_NET = "/sys/class/net"
 PROC_CAN = "/proc/net/can"
 PRODUCT = "BusAnalyzerII gs_usb"
 ARPHRD_CAN = "280"
+SO_TIMESTAMPNS = 35
+SO_TIMESTAMPING = 37
+SOFTWARE_TIMES = 1 << 3 | 1 << 4         # SOF_TIMESTAMPING_RX_SOFTWARE, _SOFTWARE
+HARDWARE_TIMES = 1 << 2 | 1 << 6         # SOF_TIMESTAMPING_RX_HARDWARE, _RAW_HARDWARE
+SIOCETHTOOL = 0x8946
+ETHTOOL_GET_TS_INFO = 0x41
 HINT = ("Is it plugged in, and is the driver loaded (sudo modprobe gs_usb)? A program that opened "
         "BA2 with interface=\"usb\" takes it from the driver until it is plugged in again")
 
@@ -87,6 +95,45 @@ def _set(name: str, commands: list[list[str]]) -> None:
                            "or allow them without a password, see hil/README.md")
 
 
+def has_exact_times(name: str) -> bool:
+    """Whether BA2 itself measures the times of the frames (like `ethtool -T can0`)."""
+    import fcntl
+    info = ctypes.create_string_buffer(struct.pack("=I40x", ETHTOOL_GET_TS_INFO), 44)
+    request = struct.pack("16sP16x", name.encode(), ctypes.addressof(info))
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+            fcntl.ioctl(s, SIOCETHTOOL, request)
+    except OSError:
+        return False
+    return struct.unpack_from("=I", info.raw, 4)[0] & HARDWARE_TIMES == HARDWARE_TIMES
+
+
+def _exact_time(ancillary: list[tuple[int, int, bytes]]) -> list[tuple[int, int, bytes]]:
+    """What the socket tells about a frame: the times of Linux and of BA2 in, only the
+    one of BA2 out, in the form that python-can expects."""
+    for level, kind, value in ancillary:
+        if (level, kind) == (socket.SOL_SOCKET, SO_TIMESTAMPING):
+            linux_s, linux_ns, _, _, ba2_s, ba2_ns = struct.unpack("@6l", value)
+            exact = (ba2_s, ba2_ns) if ba2_s or ba2_ns else (linux_s, linux_ns)
+            return [(level, SO_TIMESTAMPNS, struct.pack("@2l", *exact))]
+    return []
+
+
+class _TimedSocket(socket.socket):
+    """python-can asks its socket for the time at which Linux got a frame. This one
+    answers with the time at which BA2 saw it on the bus."""
+
+    def recvmsg(self, size, *_):
+        data, ancillary, flags, address = super().recvmsg(size, socket.CMSG_SPACE(48))
+        return data, _exact_time(ancillary), flags, address
+
+
+def _use_exact_times(bus: can.BusABC) -> None:
+    bus.socket = _TimedSocket(fileno=bus.socket.detach())
+    bus.socket.setsockopt(socket.SOL_SOCKET, SO_TIMESTAMPNS, 0)
+    bus.socket.setsockopt(socket.SOL_SOCKET, SO_TIMESTAMPING, SOFTWARE_TIMES | HARDWARE_TIMES)
+
+
 def open_bus(name: str, timing: Timing, listen_only: bool
              ) -> tuple[can.BusABC, Callable[[], None] | None]:
     link = _link(name)
@@ -109,6 +156,8 @@ def open_bus(name: str, timing: Timing, listen_only: bool
         bus = can.Bus(interface="socketcan", channel=name, fd=timing.fd,
                       receive_own_messages=True)
         bus.socket.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 8 << 20)
+        if has_exact_times(name):
+            _use_exact_times(bus)
     except Exception:
         if on_close:
             on_close()

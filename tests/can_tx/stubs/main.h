@@ -184,7 +184,7 @@ uint32_t USBD_LL_GetRxDataSize(USBD_HandleTypeDef *, uint8_t);
 static inline int USBD_LL_OpenEP(USBD_HandleTypeDef *, uint8_t, uint8_t, uint16_t) { return 0; }
 static inline int USBD_LL_CloseEP(USBD_HandleTypeDef *, uint8_t) { return 0; }
 static inline int USBD_LL_FlushEP(USBD_HandleTypeDef *, uint8_t) { return 0; }
-static inline int USBD_CtlSendData(USBD_HandleTypeDef *, uint8_t *, uint32_t) { return 0; }
+int USBD_CtlSendData(USBD_HandleTypeDef *, uint8_t *, uint32_t);
 static inline int USBD_CtlSendStatus(USBD_HandleTypeDef *) { return 0; }
 static inline void USBD_CtlError(USBD_HandleTypeDef *, USBD_SetupReqTypedef *) {}
 USBD_StatusTypeDef USBD_CtlPrepareRx(USBD_HandleTypeDef *, uint8_t *, uint32_t);

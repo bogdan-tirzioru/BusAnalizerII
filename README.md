@@ -251,6 +251,7 @@ error-generation requirement accordingly.
 - [`schematic.PDF`](schematic.PDF): checked-in schematic.
 - [`docs/`](docs/): host protocol and future hardware checklist.
 - [`docs/CAN_SENDING.md`](docs/CAN_SENDING.md): how to send CAN frames through BA2, and its limits.
+- [`docs/FRAME_TIMES.md`](docs/FRAME_TIMES.md): exact times of received and sent frames.
 - [`docs/SAVVYCAN.md`](docs/SAVVYCAN.md): how to view BA2 traffic in SavvyCAN.
 - [`docs/WINDOWS.md`](docs/WINDOWS.md): BA2 on a Windows PC, and the Jenkins station test for Windows and Linux.
 - [`docs/FEATURE_LIST.md`](docs/FEATURE_LIST.md): wanted features, their order and what the board can do.
