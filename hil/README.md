@@ -264,7 +264,8 @@ added to `HIL_PROFILE` in the Jenkinsfile.
 `hil/station.py` tests the BA2 that is connected to a PC, on either system: it is
 found, sends at all bit rates, handles signals by name, and receives the frames of
 the generator (`can_suite.py`). It doesn't flash. `Jenkinsfile.station` runs it as
-a Jenkins job. Setup: [docs/WINDOWS.md](../docs/WINDOWS.md).
+a Jenkins job. It prints BA2's firmware version, and fails when BA2's own error log
+has a new line after a part or BA2 has restarted. Setup: [docs/WINDOWS.md](../docs/WINDOWS.md).
 
 `python3 hil/winusb_desc.py` (with pyusb) reads the USB description for Windows
 from a connected BA2 and checks it, also under Linux.

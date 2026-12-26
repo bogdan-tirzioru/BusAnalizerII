@@ -59,7 +59,7 @@ opened as classic.
 
 ## Limits
 
-- Linux does not see bus-off or error counters yet, only the console does (F9).
+- Bus-off and bus errors on the PC: see [HEALTH.md](HEALTH.md).
 - No loop back and no one-shot mode.
 - The time at which a frame leaves is decided by the PC. Exact timing is F5.
 - Windows is not covered yet (F14).
