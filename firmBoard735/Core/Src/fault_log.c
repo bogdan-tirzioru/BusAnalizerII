@@ -1,5 +1,6 @@
 #include "fault_log.h"
 
+#include "irq_lock.h"
 #include "ba2_clock.h"
 #include "console.h"
 #include "health.h"
@@ -47,18 +48,12 @@ static uint32_t last_added_ms[PARTS][FAULTS];
 
 static uint32_t Lock(void)
 {
-  uint32_t primask = __get_PRIMASK();
-
-  __disable_irq();
-  return primask;
+  return IrqLock();
 }
 
-static void Unlock(uint32_t primask)
+static void Unlock(uint32_t before)
 {
-  if (primask == 0U)
-  {
-    __enable_irq();
-  }
+  IrqUnlock(before);
 }
 
 static uint32_t Check(const uint32_t *words, uint32_t count)
@@ -159,7 +154,7 @@ static bool FindSame(FaultLog_Entry *entry, FaultLog_Part part,
 void FaultLog_Add(FaultLog_Part part, FaultLog_Fault fault,
                   FaultLog_Action action, uint32_t arg0, uint32_t arg1)
 {
-  uint32_t primask = Lock();
+  uint32_t before = Lock();
   uint32_t now = HAL_GetTick();
   FaultLog_Entry entry;
   uint32_t *slot;
@@ -202,12 +197,12 @@ void FaultLog_Add(FaultLog_Part part, FaultLog_Fault fault,
     ((volatile uint32_t *)slot)[ENTRY_WORDS] = Check(words, ENTRY_WORDS);
   }
   __DSB();
-  Unlock(primask);
+  Unlock(before);
 }
 
 bool FaultLog_Get(uint32_t age, FaultLog_Entry *entry)
 {
-  uint32_t primask = Lock();
+  uint32_t before = Lock();
   bool ok = false;
 
   if ((age < FAULT_LOG_ENTRIES) && (age < kept.notes.entries))
@@ -220,7 +215,7 @@ bool FaultLog_Get(uint32_t age, FaultLog_Entry *entry)
     ok = (slot[ENTRY_WORDS] == Check(slot, ENTRY_WORDS)) &&
          (entry->number == number);
   }
-  Unlock(primask);
+  Unlock(before);
   return ok;
 }
 
@@ -328,11 +323,11 @@ uint32_t FaultLog_Boots(void)
 
 void FaultLog_Running(void)
 {
-  uint32_t primask = Lock();
+  uint32_t before = Lock();
 
   kept.notes.failed_starts = 0U;
   Seal();
-  Unlock(primask);
+  Unlock(before);
 }
 
 void FaultLog_SetStage(FaultLog_Stage stage)
@@ -354,11 +349,11 @@ void FaultLog_Tick(void)
 
 void FaultLog_SaveClock(const FaultLog_Clock *clock)
 {
-  uint32_t primask = Lock();
+  uint32_t before = Lock();
 
   kept.notes.clock = *clock;
   Seal();
-  Unlock(primask);
+  Unlock(before);
 }
 
 bool FaultLog_LoadClock(FaultLog_Clock *clock)
@@ -371,7 +366,7 @@ bool FaultLog_LoadClock(FaultLog_Clock *clock)
 
 void FaultLog_NoteReset(FaultLog_Reset reason, uint32_t detail)
 {
-  uint32_t primask = Lock();
+  uint32_t before = Lock();
 
   /* The first reason counts, but a command ends the wait after an error. */
   if ((kept.notes.next_reason == 0U) || (reason == RESET_COMMAND_USB) ||
@@ -381,7 +376,7 @@ void FaultLog_NoteReset(FaultLog_Reset reason, uint32_t detail)
     kept.notes.next_detail = detail;
     Seal();
   }
-  Unlock(primask);
+  Unlock(before);
 }
 
 void FaultLog_Restart(FaultLog_Reset reason, uint32_t detail)

@@ -56,6 +56,13 @@ USBD_StatusTypeDef USBD_Get_USB_Status(HAL_StatusTypeDef hal_status);
 /* Private functions ---------------------------------------------------------*/
 
 /* USER CODE BEGIN 1 */
+void USBD_LL_NoNakInterrupts(USBD_HandleTypeDef *pdev)
+{
+  USB_OTG_GlobalTypeDef *USBx = ((PCD_HandleTypeDef *)pdev->pData)->Instance;
+  uint32_t USBx_BASE = (uint32_t)USBx;
+
+  USBx_DEVICE->DOEPMSK &= ~USB_OTG_DOEPMSK_NAKM;
+}
 /* USER CODE END 1 */
 
 /*******************************************************************************
@@ -137,11 +144,11 @@ void HAL_PCD_MspInit(PCD_HandleTypeDef* pcdHandle)
     __HAL_RCC_USB_OTG_HS_ULPI_CLK_ENABLE();
 
     /* Peripheral interrupt init */
-    HAL_NVIC_SetPriority(OTG_HS_EP1_OUT_IRQn, 0, 0);
+    HAL_NVIC_SetPriority(OTG_HS_EP1_OUT_IRQn, 1, 0);
     HAL_NVIC_EnableIRQ(OTG_HS_EP1_OUT_IRQn);
-    HAL_NVIC_SetPriority(OTG_HS_EP1_IN_IRQn, 0, 0);
+    HAL_NVIC_SetPriority(OTG_HS_EP1_IN_IRQn, 1, 0);
     HAL_NVIC_EnableIRQ(OTG_HS_EP1_IN_IRQn);
-    HAL_NVIC_SetPriority(OTG_HS_IRQn, 0, 0);
+    HAL_NVIC_SetPriority(OTG_HS_IRQn, 1, 0);
     HAL_NVIC_EnableIRQ(OTG_HS_IRQn);
   /* USER CODE BEGIN USB_OTG_HS_MspInit 1 */
     /* CubeMX generates HIGH although the .ioc asks VERY_HIGH for ULPI.

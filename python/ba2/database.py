@@ -48,6 +48,11 @@ class Database:
     def names(self) -> list[str]:
         return list(self._by_name)
 
+    @property
+    def messages(self) -> list:
+        """The cantools messages."""
+        return list(self._by_name.values())
+
     def find(self, can_id: int, extended: bool):
         return self._by_id.get((can_id, extended))
 

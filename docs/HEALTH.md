@@ -78,6 +78,8 @@ isn't set and gives the time since the start. The time survives a restart. It dr
 while no channel is opened. Frame times are another clock that never jumps, see
 [FRAME_TIMES.md](FRAME_TIMES.md).
 
+A [playback](BLF_PLAYBACK.md) that ends early is a line in the log too, with the reason.
+
 ## Lost frames and bus errors on the PC
 
 BA2 puts them in the frame stream, at the place where they happened, as SocketCAN error frames.

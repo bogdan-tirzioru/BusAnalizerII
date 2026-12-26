@@ -91,7 +91,7 @@ void Error_Handler(void);
 /* Firmware version for the PC and the console. Raise it with every change that
  * users notice. The commit is filled in by hil/write_build_config.sh. */
 #ifndef BA2_VERSION
-#define BA2_VERSION          "0.2.0"
+#define BA2_VERSION          "0.3.0"
 #endif
 #ifndef BA2_GIT_COMMIT
 #define BA2_GIT_COMMIT       "unknown"
@@ -200,6 +200,14 @@ void Error_Handler(void);
 #endif
 #define BA2_CAN_TX \
     (BA2_CAN_HOST_CONTROLLED && BA2_ENABLE_CAN_TX)
+
+/* 0 = leave out the playback of recorded frames (can_play.h), which needs the
+ * HyperRAM and 50 KB of the DTCM. */
+#ifndef BA2_ENABLE_PLAYBACK
+#define BA2_ENABLE_PLAYBACK      1
+#endif
+#define BA2_CAN_PLAYBACK \
+    (BA2_CAN_TX && BA2_HYPERRAM_BUFFERS && BA2_ENABLE_PLAYBACK)
 
 /* HyperRAM as USB buffer, trigger recording and SD card buffer, see
  * can_buffers.h. Only in the gs_usb build. */

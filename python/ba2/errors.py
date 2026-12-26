@@ -18,5 +18,9 @@ class FramesLost(Ba2Error):
         self.count = count
 
 
+class PlaybackEnded(Ba2Error):
+    """BA2 ended a playback before its last frame. The text says why."""
+
+
 class NotReceived(Ba2Error, AssertionError):
     """The expected message did not arrive. pytest counts it as a failed test."""

@@ -1,5 +1,6 @@
 #include "console.h"
 
+#include "irq_lock.h"
 #include "health.h"
 
 #include <stdarg.h>
@@ -37,25 +38,19 @@ static volatile bool input_ready;
 
 static uint32_t Console_EnterCritical(void)
 {
-    uint32_t primask = __get_PRIMASK();
-
-    __disable_irq();
-    return primask;
+    return IrqLock();
 }
 
-static void Console_ExitCritical(uint32_t primask)
+static void Console_ExitCritical(uint32_t before)
 {
-    if (primask == 0U)
-    {
-        __enable_irq();
-    }
+    IrqUnlock(before);
 }
 
 static void Console_StartNext(void)
 {
     HAL_StatusTypeDef status;
     uint32_t index;
-    uint32_t primask;
+    uint32_t before;
     uint16_t length;
 
     if ((console_uart == NULL) || (console_uart->hdmatx == NULL))
@@ -63,12 +58,12 @@ static void Console_StartNext(void)
         return;
     }
 
-    primask = Console_EnterCritical();
+    before = Console_EnterCritical();
 
     if ((console_tx_busy != 0U) ||
         (console_read_sequence == console_write_sequence))
     {
-        Console_ExitCritical(primask);
+        Console_ExitCritical(before);
         return;
     }
 
@@ -76,19 +71,19 @@ static void Console_StartNext(void)
     length = console_lengths[index];
     console_tx_busy = 1U;
 
-    Console_ExitCritical(primask);
+    Console_ExitCritical(before);
 
     status = HAL_UART_Transmit_DMA(console_uart,
                                    console_messages[index],
                                    length);
     if (status != HAL_OK)
     {
-        primask = Console_EnterCritical();
+        before = Console_EnterCritical();
         console_tx_busy = 0U;
         console_read_sequence++;
         console_dropped_messages++;
         console_uart_errors++;
-        Console_ExitCritical(primask);
+        Console_ExitCritical(before);
 
         Console_StartNext();
     }
@@ -112,7 +107,7 @@ static void Console_WritePolled(const uint8_t *message, uint32_t length)
 static void Console_Queue(const uint8_t *message, uint32_t length)
 {
     uint32_t index;
-    uint32_t primask;
+    uint32_t before;
     uint32_t write_sequence;
 
     if ((console_uart == NULL) ||
@@ -137,12 +132,12 @@ static void Console_Queue(const uint8_t *message, uint32_t length)
     /* Reserve, fill, and publish a slot as one bounded critical operation.
      * Normal diagnostics come from main context, but USB error reporting can
      * also call the console from an interrupt. */
-    primask = Console_EnterCritical();
+    before = Console_EnterCritical();
     write_sequence = console_write_sequence;
     if ((write_sequence - console_read_sequence) >= CONSOLE_QUEUE_CAPACITY)
     {
         console_dropped_messages++;
-        Console_ExitCritical(primask);
+        Console_ExitCritical(before);
         return;
     }
 
@@ -153,19 +148,19 @@ static void Console_Queue(const uint8_t *message, uint32_t length)
     /* Publish only after the message and its length are visible to the ISR. */
     __DMB();
     console_write_sequence = write_sequence + 1U;
-    Console_ExitCritical(primask);
+    Console_ExitCritical(before);
 
     Console_StartNext();
 }
 
 void Console_Init(UART_HandleTypeDef *huart)
 {
-    uint32_t primask = Console_EnterCritical();
+    uint32_t before = Console_EnterCritical();
 
     /* USB initialization binds the console before main() binds it again. */
     if ((console_uart != NULL) && (console_uart == huart))
     {
-        Console_ExitCritical(primask);
+        Console_ExitCritical(before);
         return;
     }
 
@@ -176,7 +171,7 @@ void Console_Init(UART_HandleTypeDef *huart)
     console_uart_errors = 0U;
     console_tx_busy = 0U;
 
-    Console_ExitCritical(primask);
+    Console_ExitCritical(before);
 
 }
 
@@ -223,14 +218,14 @@ void Console_Printf(const char *format, ...)
 
 static void Console_CompleteActive(UART_HandleTypeDef *huart, uint8_t failed)
 {
-    uint32_t primask;
+    uint32_t before;
 
     if ((huart == NULL) || (huart != console_uart))
     {
         return;
     }
 
-    primask = Console_EnterCritical();
+    before = Console_EnterCritical();
     if (console_tx_busy != 0U)
     {
         console_tx_busy = 0U;
@@ -242,7 +237,7 @@ static void Console_CompleteActive(UART_HandleTypeDef *huart, uint8_t failed)
             console_uart_errors++;
         }
     }
-    Console_ExitCritical(primask);
+    Console_ExitCritical(before);
 
     Console_StartNext();
 }

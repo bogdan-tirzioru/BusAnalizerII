@@ -19,6 +19,8 @@ RECORDS_GUID = "{cd7bba7e-63aa-4d2e-8c57-df1222a6e727}"   # usbd_gs_winusb.c
 SYS_USB = "/sys/bus/usb/devices"
 
 VERSION, STATUS, ERRORS, RESTART, TIME = 0x65, 0x66, 0x67, 0x68, 0x69
+PLAY_STATUS, PLAY_PREPARE, PLAY_START, PLAY_STOP = 0x6A, 0x6B, 0x6C, 0x6D
+PLAY_ENDPOINT = 0x02
 RESTART_KEY = 0xBA20
 ERRORS_AT_ONCE = 8
 
@@ -31,7 +33,7 @@ FAULTS = ("none", "was reset", "fatal error", "crash", "main program hangs", "fr
           "controller stopped", "PC does not read", "connection dead", "copy did not work",
           "data damaged", "test area read back wrong", "faulty", "voltage out of range",
           "voltage dropped below 2.8 V", "temperature high", "too hot",
-          "self-test at the start did not pass")
+          "self-test at the start did not pass", "playback ended early")
 ACTIONS = ("reported", "BA2 stopped", "BA2 restarted", "part restarted", "data dropped",
            "sending switched off")
 STAGES = ("start", "CAN", "USB", "HyperRAM buffers", "SD card", "reports")
@@ -280,9 +282,15 @@ class LogEntry:
             "voltage out of range": lambda: f"{a} mV",
             "temperature high": lambda: f"{a} C",
             "too hot": lambda: f"{a} C",
+            "playback ended early": lambda: _playback_reason(a),
         }.get(kind, lambda: "")()
         return cls(number, boot, uptime / 1000, utc or None, _name(PARTS, part), kind,
                    _name(ACTIONS, action), detail, count)
+
+
+def _playback_reason(n: int) -> str:
+    from .playback import REASONS
+    return _name(REASONS, n)
 
 
 # ---- the way to the board -------------------------------------------------
@@ -295,8 +303,17 @@ class _ControlTransfer(ctypes.Structure):
                 ("data", ctypes.c_void_p)]
 
 
-# _IOWR('U', 0, struct usbdevfs_ctrltransfer)
+class _BulkTransfer(ctypes.Structure):
+    _fields_ = [("endpoint", ctypes.c_uint), ("length", ctypes.c_uint),
+                ("timeout", ctypes.c_uint), ("data", ctypes.c_void_p)]
+
+
+# _IOWR('U', 0, struct usbdevfs_ctrltransfer), _IOWR('U', 2, struct usbdevfs_bulktransfer),
+# _IOR('U', 15, unsigned int)
 _USBDEVFS_CONTROL = 3 << 30 | ctypes.sizeof(_ControlTransfer) << 16 | ord("U") << 8
+_USBDEVFS_BULK = 3 << 30 | ctypes.sizeof(_BulkTransfer) << 16 | ord("U") << 8 | 2
+_USBDEVFS_CLAIMINTERFACE = 2 << 30 | 4 << 16 | ord("U") << 8 | 15
+_OTHER_INTERFACE = 1         # not that of the CAN driver
 
 
 def _read(*path: str) -> str:
@@ -332,6 +349,7 @@ class _Linux:
         except OSError as e:
             raise Ba2Error(f"can't open {path}: {e.strerror}. For the rights see "
                            "hil/udev/99-busanalizer-usb.rules") from e
+        self.claimed = False
 
     def transfer(self, kind: int, request: int, value: int, data: bytes, length: int) -> bytes:
         import fcntl
@@ -340,6 +358,21 @@ class _Linux:
                              ctypes.cast(buffer, ctypes.c_void_p))
         n = fcntl.ioctl(self.fd, _USBDEVFS_CONTROL, t)
         return buffer.raw[:n]
+
+    def write(self, endpoint: int, data: bytes) -> None:
+        import fcntl
+        if not self.claimed:
+            try:
+                fcntl.ioctl(self.fd, _USBDEVFS_CLAIMINTERFACE, struct.pack("I", _OTHER_INTERFACE))
+            except OSError as e:
+                raise Ba2Error("another program loads a playback into BA2 or reads a "
+                               f"recording from it: {e.strerror}") from e
+            self.claimed = True
+        buffer = ctypes.create_string_buffer(data, len(data))
+        t = _BulkTransfer(endpoint, len(data), 2000, ctypes.cast(buffer, ctypes.c_void_p))
+        n = fcntl.ioctl(self.fd, _USBDEVFS_BULK, t)
+        if n != len(data):
+            raise OSError(f"BA2 took {n} of {len(data)} bytes")
 
     def close(self) -> None:
         os.close(self.fd)
@@ -370,6 +403,11 @@ class _Windows:
                                         1000)
         return bytes(answer) if kind & 0x80 else b""
 
+    def write(self, endpoint: int, data: bytes) -> None:
+        n = self.usb.write(endpoint, data, 2000)
+        if n != len(data):
+            raise OSError(f"BA2 took {n} of {len(data)} bytes")
+
     def close(self) -> None:
         self.usb.close()
 
@@ -389,6 +427,9 @@ class Board:
         return self
 
     def __exit__(self, *exc) -> None:
+        self.close()
+
+    def close(self) -> None:
         self._way.close()
 
     def _in(self, request: int, length: int, value: int = 0) -> bytes:
@@ -432,6 +473,23 @@ class Board:
 
     def restart(self) -> None:
         self._out(RESTART, RESTART_KEY, b"")
+
+    # For playback.py
+
+    def play_status(self) -> bytes:
+        return self._in(PLAY_STATUS, 512)
+
+    def play_prepare(self, play_id: int, total: int, channels: int, max_late_us: int) -> None:
+        self._out(PLAY_PREPARE, 0, struct.pack("<4I", play_id, total, channels, max_late_us))
+
+    def play_write(self, packets: bytes) -> None:
+        self._way.write(PLAY_ENDPOINT, packets)
+
+    def play_start(self, play_id: int) -> None:
+        self._out(PLAY_START, play_id & 0xFFFF, b"")
+
+    def play_stop(self) -> None:
+        self._out(PLAY_STOP, 0, b"")
 
 
 # ---- for tests ------------------------------------------------------------

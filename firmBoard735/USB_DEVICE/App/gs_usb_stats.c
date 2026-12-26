@@ -1,5 +1,6 @@
 #include "gs_usb_stats.h"
 
+#include "irq_lock.h"
 #include "stm32h7xx_hal.h"
 
 #include <stddef.h>
@@ -10,13 +11,12 @@ static volatile uint8_t completion_clock_valid;
 
 void GS_USB_Stats_Init(void)
 {
-  uint32_t primask;
+  uint32_t before;
 
   CoreDebug->DEMCR |= CoreDebug_DEMCR_TRCENA_Msk;
   DWT->CTRL |= DWT_CTRL_CYCCNTENA_Msk;
 
-  primask = __get_PRIMASK();
-  __disable_irq();
+  before = IrqLock();
   interval_stats.transfers_started = 0U;
   interval_stats.transfers_completed = 0U;
   interval_stats.bytes_completed = 0U;
@@ -26,10 +26,7 @@ void GS_USB_Stats_Init(void)
   interval_stats.fifo_preload_fallbacks = 0U;
   last_completion_cycle = 0U;
   completion_clock_valid = 0U;
-  if (primask == 0U)
-  {
-    __enable_irq();
-  }
+  IrqUnlock(before);
 }
 
 void GS_USB_Stats_RecordTransferStarted(void)
@@ -78,15 +75,14 @@ void GS_USB_Stats_RecordFifoPreload(uint8_t preloaded)
 
 void GS_USB_Stats_SnapshotAndReset(GS_USB_PerfStats *stats)
 {
-  uint32_t primask;
+  uint32_t before;
 
   if (stats == NULL)
   {
     return;
   }
 
-  primask = __get_PRIMASK();
-  __disable_irq();
+  before = IrqLock();
   stats->transfers_started = interval_stats.transfers_started;
   stats->transfers_completed = interval_stats.transfers_completed;
   stats->bytes_completed = interval_stats.bytes_completed;
@@ -103,10 +99,7 @@ void GS_USB_Stats_SnapshotAndReset(GS_USB_PerfStats *stats)
   interval_stats.max_completion_gap_cycles = 0U;
   interval_stats.fifo_preload_hits = 0U;
   interval_stats.fifo_preload_fallbacks = 0U;
-  if (primask == 0U)
-  {
-    __enable_irq();
-  }
+  IrqUnlock(before);
 }
 
 uint32_t GS_USB_Stats_CyclesToMicroseconds(uint32_t cycles)

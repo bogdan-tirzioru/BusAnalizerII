@@ -1,5 +1,6 @@
 #include "cpu_load.h"
 
+#include "irq_lock.h"
 #include "stm32h7xx_hal.h"
 
 static uint32_t window_start;
@@ -55,15 +56,11 @@ void CPU_Load_SnapshotAndReset(CPU_LoadStats *stats)
   uint64_t idle = ((uint64_t)loops[0] * min_cycles[0]) +
                   ((uint64_t)loops[1] * min_cycles[1]);
   uint32_t irq_cycles;
-  uint32_t primask = __get_PRIMASK();
+  uint32_t before = IrqLock();
 
-  __disable_irq();
   irq_cycles = usb_irq_cycles;
   usb_irq_cycles = 0U;
-  if (primask == 0U)
-  {
-    __enable_irq();
-  }
+  IrqUnlock(before);
 
   stats->loops = loops[0] + loops[1];
   stats->min_cycles = (loops[0] != 0U) ? min_cycles[0] : 0U;

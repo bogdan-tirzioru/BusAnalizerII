@@ -13,6 +13,7 @@ extern "C" {
 #define GS_USB_IN_EP                         0x81U
 #define GS_USB_OUT_EP                        0x01U
 #define GS_USB_RECORDS_EP                    0x82U  /* interface 1 */
+#define GS_USB_PLAY_EP                       0x02U  /* interface 1 */
 #define GS_USB_INTERFACES                    (BA2_HYPERRAM_BUFFERS ? 2U : 1U)
 #define GS_USB_FS_MAX_PACKET_SIZE            64U
 #define GS_USB_HS_MAX_PACKET_SIZE            512U
@@ -62,7 +63,13 @@ enum
   GS_USB_BA2_ERRORS = 0x67U,  /* IN,  FaultLog_Entry[], newest first, from
                                * wValue on                                    */
   GS_USB_BA2_RESTART = 0x68U, /* OUT, no data, wValue = GS_USB_RESTART_KEY    */
-  GS_USB_BA2_TIME = 0x69U     /* OUT, Clock_Setting                           */
+  GS_USB_BA2_TIME = 0x69U,    /* OUT, Clock_Setting                           */
+  /* Playback (can_play.h). The records come on GS_USB_PLAY_EP. */
+  GS_USB_BA2_PLAY_STATUS = 0x6AU,  /* IN,  CAN_PlayStatus                     */
+  GS_USB_BA2_PLAY_PREPARE = 0x6BU, /* OUT, CAN_PlayConfig                     */
+  GS_USB_BA2_PLAY_START = 0x6CU,   /* OUT, no data, wValue = low half of the
+                                    * id; refused when it can't start         */
+  GS_USB_BA2_PLAY_STOP = 0x6DU     /* OUT, no data                            */
 };
 #define GS_USB_RESTART_KEY           0xBA20U
 #define GS_USB_ERRORS_AT_ONCE        8U
@@ -234,6 +241,12 @@ uint8_t USBD_GS_USB_SendRecords(USBD_HandleTypeDef *pdev,
 uint8_t USBD_GS_USB_TxSlotsAvailable(USBD_HandleTypeDef *pdev);
 /* Counts the frames that the PC has taken. */
 uint32_t USBD_GS_USB_Completed(void);
+/* In usbd_conf.c. The PC asks again every few microseconds while BA2 can't take
+ * its data. HAL switches on an interrupt for each of these questions, does
+ * nothing in it, and so the main loop stood still. After a USB reset. */
+void USBD_LL_NoNakInterrupts(USBD_HandleTypeDef *pdev);
+/* Main loop: there is room again for packets of a playback. */
+void USBD_GS_USB_PlayRoom(USBD_HandleTypeDef *pdev);
 /* Main loop: take the frame of the PC that found no room before. Until then
  * the endpoint takes no more, so the PC has to wait. */
 void USBD_GS_USB_RetryOut(USBD_HandleTypeDef *pdev);

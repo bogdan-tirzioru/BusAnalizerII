@@ -1,6 +1,7 @@
 #include "can_sniffer.h"
 
 #include "can_capture_buffer.h"
+#include "can_play.h"
 #include "can_tx.h"
 #include "console.h"
 #include "main.h"
@@ -888,6 +889,9 @@ void CAN_Sniffer_Process(void)
 #if BA2_CAN_TX
   CAN_Tx_Service(CAN_SNIFFER_CHANNEL_1);
   CAN_Tx_Service(CAN_SNIFFER_CHANNEL_2);
+#endif
+#if BA2_CAN_PLAYBACK
+  CAN_Play_Service();
 #endif
 }
 

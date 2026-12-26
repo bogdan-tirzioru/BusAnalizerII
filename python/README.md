@@ -152,12 +152,16 @@ ba2 send J4 EngineData EngineSpeed=3000 -d network.dbc --answer EngineStatus
 ba2 receive J5 --seconds 5 -d network.arxml
 ba2 check
 ba2 load J4 --bitrate 500k
+ba2 play drive.blf --bitrate 500k -d network.dbc --leave-out-ecu Engine
 ba2 version          # also: status, errors, restart
 ```
 
 `ba2 check` sends all kinds of frames from J4 to J5, back, and both at once, at
 classic 1M, FD 1M/2M, classic 500k and FD 1M/5M, and compares every frame and its times. J4 and
 J5 must be on one bus with nobody else sending, so stop the CAN generator first.
+
+`ba2 play` plays a log file with BA2's own timing, `ba2.Playback` does it in a test: see
+[docs/BLF_PLAYBACK.md](../docs/BLF_PLAYBACK.md).
 
 `--json` gives one JSON object per line. Exit code 0 = all right, 1 = failed, 2 =
 setup problem. `ba2 receive` only listens, unless `--acknowledge` is given.
@@ -166,7 +170,7 @@ setup problem. `ba2 receive` only listens, unless `--acknowledge` is given.
 
 - Bus errors, bus-off and lost frames are reported by firmware 0.2.0 or later.
 - Not included yet: cyclic messages (F3), container messages (F33), checksums and
-  counters (F21), BLF files (F7).
+  counters (F21), writing BLF files (F7).
 - `interface="usb"` on Linux takes BA2 away from the Linux driver. `can0` and `can1`
   come back when it is plugged in again.
 - With direct USB (always on Windows) only one program can use a BA2 at a time.

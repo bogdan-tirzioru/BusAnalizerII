@@ -31,6 +31,10 @@
 #define CAN_TX_HW_ELEMENTS   6U
 /* Linux has at most 10 frames per channel on their way. Power of two. */
 #define CAN_TX_RING_SIZE     16U
+/* Written with the frame and read back in its transmit event: who sent it.
+ * can_play.c sends in the same way, but writes the buffers itself. */
+#define CAN_TX_MARKER_PC     0U
+#define CAN_TX_MARKER_PLAYED 1U
 /* Wait after a bus-off before the channel joins the bus again. */
 #define CAN_TX_BUSOFF_MS     100U
 
@@ -85,6 +89,17 @@ bool CAN_Tx_StreamEmpty(void);
 /* Oldest echo that is due, or NULL. Release it once it is on its way. */
 const CAN_TxEcho *CAN_Tx_PeekEcho(void);
 void CAN_Tx_ReleaseEcho(const CAN_TxEcho *echo);
+
+/* ---- for can_play.c ----------------------------------------------------- */
+
+/* Interrupt of the playback. */
+void CAN_Tx_TakeEvents(uint8_t channel);
+/* Frames of the PC in the controller. Any context. */
+uint32_t CAN_Tx_InController(uint8_t channel);
+/* NULL while the channel can't send. Any context. */
+FDCAN_HandleTypeDef *CAN_Tx_Controller(uint8_t channel);
+/* Main loop: empty the transmit buffers of a channel that gets nothing out. */
+void CAN_Tx_Restart(uint8_t channel);
 
 void CAN_Tx_CountRejected(uint8_t channel);
 void CAN_Tx_GetStats(uint8_t channel, CAN_TxStats *stats);

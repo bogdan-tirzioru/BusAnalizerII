@@ -61,7 +61,8 @@ opened as classic.
 
 - Bus-off and bus errors on the PC: see [HEALTH.md](HEALTH.md).
 - No loop back and no one-shot mode.
-- The time at which a frame leaves is decided by the PC. Exact timing is F5.
+- The time at which a frame leaves is decided by the PC. For
+  exact times play a file: [BLF_PLAYBACK.md](BLF_PLAYBACK.md).
 - Windows is not covered yet (F14).
 - The firmware asks for 500 mA from USB instead of 100 mA when it can send,
   because the transceiver of J5 needs 150 to 200 mA. The current has not been

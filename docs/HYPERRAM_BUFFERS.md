@@ -8,7 +8,7 @@ uses the HyperRAM for its capture check instead.
 | --- | --- | --- | --- |
 | USB buffer | 6 MiB, 87,808 frames | about 6 s | frames that the PC doesn't take in time |
 | Trigger recording | 6 MiB, 87,808 frames | about 6 s | the time before and after a bus error or a chosen ID |
-| SD card buffer | 3.9 MiB, 57,344 frames | about 4 s | the slow moments of a microSD card |
+| SD card buffer | 3.9 MiB, 57,344 frames | about 4 s | the slow moments of a microSD card, or 51,600 frames of a [playback](BLF_PLAYBACK.md) |
 
 Time markers and bus errors are stored as records too, so a little less fits.
 `BA2_HYPERRAM_BUFFERS=0` in `main.h` switches all three off.

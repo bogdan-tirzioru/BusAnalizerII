@@ -4,6 +4,7 @@
  */
 #include "gs_usb_app.h"
 
+#include "irq_lock.h"
 #include "main.h"
 #include "can_buffers.h"
 #include "can_capture_buffer.h"
@@ -434,14 +435,10 @@ bool GS_USB_App_IsConfigured(void)
 #if BA2_HYPERRAM_BUFFERS
 void GS_USB_App_SendRecords(uint8_t *data, uint32_t bytes)
 {
-  uint32_t primask = __get_PRIMASK();
+  uint32_t before = IrqLock();
 
-  __disable_irq();
   (void)USBD_GS_USB_SendRecords(&hUsbDeviceHS, data, bytes);
-  if (primask == 0U)
-  {
-    __enable_irq();
-  }
+  IrqUnlock(before);
 }
 #endif
 
@@ -971,6 +968,9 @@ void GS_USB_App_Task(void)
 
 #if BA2_CAN_TX
   USBD_GS_USB_RetryOut(&hUsbDeviceHS);
+#endif
+#if BA2_CAN_PLAYBACK
+  USBD_GS_USB_PlayRoom(&hUsbDeviceHS);
 #endif
 
 #if BA2_TEST_USB_STALL_MS

@@ -7,7 +7,7 @@ out="$(mktemp -d)"
 trap 'rm -rf "$out"' EXIT
 # The stub main.h must win over the real one, so the sources are copied.
 cp "$core"/Src/{fault_log,ba2_clock}.c "$out"
-cp "$core"/Inc/{fault_log,ba2_clock,health,cpu_load,console,can_sniffer}.h "$out"
+cp "$core"/Inc/{fault_log,ba2_clock,irq_lock,health,cpu_load,console,can_sniffer}.h "$out"
 cp "$core"/Inc/can_c*.h "$core"/Inc/can_buffers.h "$out"
 cp "$here"/stubs/main.h "$here"/test_health.c "$out"
 sed -i '/UART_HandleTypeDef/d' "$out/console.h"

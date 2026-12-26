@@ -8,6 +8,7 @@
  * with HyperRAM the exact time at which each one started.
  */
 #include "can_buffers.h"
+#include "can_play.h"
 #include "can_sniffer.h"
 #include "can_tx.h"
 #include "gs_usb_app.h"
@@ -35,10 +36,17 @@ static uint64_t now_us = 0x100000000ULL - 2000000ULL;
 uint32_t sim_primask;
 Plain sim_core;
 Timer sim_tim3;
+void USBD_LL_NoNakInterrupts(USBD_HandleTypeDef *) {}
+uint32_t sim_priority[SIM_IRQS] = {15U, 15U, 15U, 15U};
+bool sim_stalled, sim_tim3_on, sim_tim3_pending;
 FDCAN_HandleTypeDef hfdcan1, hfdcan3;
 USBD_HandleTypeDef hUsbDeviceHS;
 static bool in_irq, verbose;
-TimerCount::operator uint32_t() const { return (uint16_t)now_us; }
+static bool in_tim3;
+static void Pass(void);              /* 1 us, without interrupts */
+/* A register read takes some 50 ns, so the timer interrupt sees time pass. */
+TimerCount::operator uint32_t() const
+{ if (in_tim3 && rand() % 12 == 0) { Pass(); } return (uint16_t)now_us; }
 static void Advance(uint32_t us);
 void Sim_Tick(void) { if (!in_irq && (rand() % 4 == 0)) { Advance(1); } }
 uint32_t HAL_GetTick(void) { Sim_Tick(); return (uint32_t)(now_us / 1000U); }
@@ -68,7 +76,8 @@ bool FaultLog_Get(uint32_t age, FaultLog_Entry *e)
 bool Health_IsRestarting(void) { return false; }
 bool Health_SendingAllowed(void) { return sending_allowed; }
 void Health_RequestRestart(FaultLog_Reset reason) { restart_reason = reason; }
-void Health_HyperRamError(FaultLog_Fault, uint32_t) { CHECK(!"HyperRAM error"); }
+static bool hyperram_errors;
+void Health_HyperRamError(FaultLog_Fault, uint32_t) { CHECK(hyperram_errors); }
 void Health_FeedWatchdog(void) {}
 void Health_GetVersion(Health_Version *v) { memset(v, 0, sizeof(*v)); v->magic = HEALTH_VERSION_MAGIC; }
 void Health_GetStatus(Health_Status *s) { memset(s, 0, sizeof(*s)); s->magic = HEALTH_STATUS_MAGIC; }
@@ -111,7 +120,7 @@ static uint32_t Length(uint8_t dlc, uint8_t flags)
   return (flags & FD) ? n[dlc] : (dlc > 8 ? 8 : dlc);
 }
 
-struct Buf { Msg msg; bool pending = false, cancel = false; };
+struct Buf { bool pending = false, cancel = false; };
 struct SimCan
 {
   FDCAN_GlobalTypeDef regs;
@@ -120,12 +129,25 @@ struct SimCan
   uint64_t started = 0;
   uint32_t *rx_ram = nullptr; uint32_t rx_get = 0, rx_fill = 0;
   Buf buf[6]; uint32_t tx_get = 0, tx_fill = 0;      /* transmit FIFO */
-  std::deque<uint16_t> events;
+  uint32_t *tx_ram = nullptr, *event_ram = nullptr; uint32_t ev_get = 0, ev_fill = 0;
+  /* What the controller reads from a transmit buffer when it sends it. */
+  Msg Tx(uint32_t i) const
+  {
+    const uint32_t *e = tx_ram + i * 18U; Msg m;
+    m.flags = ((e[0] & FDCAN_EXTENDED_ID) ? EXT : 0) | ((e[0] & FDCAN_REMOTE_FRAME) ? RTR : 0) |
+              ((e[0] & FDCAN_ESI_PASSIVE) ? ESI : 0) | ((e[1] & FDCAN_FD_CAN) ? FD : 0) |
+              ((e[1] & FDCAN_BRS_ON) ? BRS : 0);
+    m.id = (m.flags & EXT) ? e[0] & 0x1FFFFFFFU : (e[0] >> 18) & 0x7FFU;
+    m.dlc = (uint8_t)(e[1] >> 16) & 15U;
+    memcpy(m.data, &e[2], Length(m.dlc, m.flags));
+    return m;
+  }
   uint32_t ir = 0, tec = 0, lec = 0; bool overrun = false;
   bool Active() const { return busy && !init; }
 };
 static SimCan can[2];                /* gs channel 0 = J4, 1 = J5 */
-struct Expected { Msg msg; bool own; uint32_t start; };
+struct Expected { Msg msg; bool own; uint64_t start; };
+static std::vector<Expected> played[2];      /* by the playback */
 static std::vector<Expected> bus_seen[2];   /* what each channel must report */
 static std::vector<Msg> bus_log;
 static std::deque<Msg> ecu_tx;       /* third node on the bus */
@@ -136,7 +158,7 @@ static uint32_t tec, attempts;
 static int sender = -1;              /* 0, 1 = BA2, 2 = ECU */
 static uint64_t frame_start, frame_end;
 
-enum { R_RXF0S, R_RXF0A, R_TXEFS, R_TXBCR, R_TXBRP, R_CCCR, R_IR, R_PSR, R_ECR };
+enum { R_RXF0S, R_RXF0A, R_TXEFS, R_TXBCR, R_TXBRP, R_CCCR, R_IR, R_PSR, R_ECR, R_TXEFA, R_TXFQS, R_TXBAR };
 Reg::operator uint32_t() const
 {
   Sim_Tick();
@@ -148,7 +170,8 @@ Reg::operator uint32_t() const
       (can->tec >= 128 ? FDCAN_PSR_EP : 0U) | (can->tec >= 256 ? FDCAN_PSR_BO : 0U);
       can->lec = 7; return v; }
     case R_ECR: return can->tec & 0xFFU;
-    case R_TXEFS: return (uint32_t)can->events.size();
+    case R_TXEFS: return can->ev_fill | (can->ev_get << 8);
+    case R_TXFQS: return (6U - can->tx_fill) | (can->tx_get << 8) | (((can->tx_get + can->tx_fill) % 6U) << 16);
     case R_TXBRP: { uint32_t v = 0;
       for (int i = 0; i < 6; i++) { v |= can->buf[i].pending ? 1U << i : 0U; } return v; }
     case R_CCCR:
@@ -162,6 +185,16 @@ void Reg::operator=(uint32_t v)
   { CHECK(v == can->rx_get && can->rx_fill); can->rx_get = (v + 1) % 64; can->rx_fill--; }
   /* the error flag comes back until PSR has been read */
   if (kind == R_IR) { can->ir &= ~v; if (can->lec != 0 && can->lec != 7) { can->ir |= FDCAN_IR_PEA; } if (v & FDCAN_IR_RF0L) { can->overrun = false; } }
+  if (kind == R_TXEFA)
+  { CHECK(v == can->ev_get && can->ev_fill); can->ev_get = (v + 1) % 6; can->ev_fill--; }
+  if (kind == R_TXBAR)
+  {
+    uint32_t put = (can->tx_get + can->tx_fill) % 6;
+    CHECK(can->busy && !can->init && can->normal && can->tx_fill < 6 && v == 1U << put);
+    CHECK(can->tx_ram[put * 18U + 1U] & FDCAN_STORE_TX_EVENTS);
+    CHECK(can->fd || !(can->tx_ram[put * 18U + 1U] & FDCAN_FD_CAN));
+    can->buf[put].pending = true; can->buf[put].cancel = false; can->tx_fill++;
+  }
   if (kind == R_TXBCR)
   {
     for (uint32_t i = 0; i < 6; i++)   /* on the bus: this attempt is the last */
@@ -185,7 +218,9 @@ HAL_StatusTypeDef HAL_FDCAN_Init(FDCAN_HandleTypeDef *h)
   c->ready = true; c->normal = h->Init.Mode == FDCAN_MODE_NORMAL; c->tdc = false;
   c->fd = h->Init.FrameFormat == FDCAN_FRAME_FD_BRS;
   if (c->normal) { CHECK(h->Init.AutoRetransmission == ENABLE); }
-  c->rx_get = c->rx_fill = 0; c->events.clear();
+  c->rx_get = c->rx_fill = 0; c->ev_get = c->ev_fill = 0;
+  h->msgRam.TxEventFIFOSA = (uint32_t)(uintptr_t)c->event_ram;
+  h->msgRam.TxFIFOQSA = (uint32_t)(uintptr_t)c->tx_ram;
   h->msgRam.RxFIFO0SA = (uint32_t)(uintptr_t)c->rx_ram;
   return HAL_OK;
 }
@@ -199,7 +234,7 @@ HAL_StatusTypeDef HAL_FDCAN_Start(FDCAN_HandleTypeDef *h)
   CHECK(c->ready && !c->busy);
   if (c->normal && c->fd && h->Init.DataPrescaler <= 2U) { CHECK(c->tdc); }
   c->busy = true; c->init = false; c->started = now_us; c->rx_get = c->rx_fill = 0;
-  c->events.clear(); c->tx_get = c->tx_fill = 0; c->ir = 0; c->lec = 7; c->overrun = false;
+  c->ev_get = c->ev_fill = 0; c->tx_get = c->tx_fill = 0; c->ir = 0; c->lec = 7; c->overrun = false;
   for (Buf &b : c->buf) { b.pending = b.cancel = false; }
   return HAL_OK;
 }
@@ -221,26 +256,19 @@ HAL_StatusTypeDef HAL_FDCAN_AddMessageToTxFifoQ(FDCAN_HandleTypeDef *h,
                                                 const FDCAN_TxHeaderTypeDef *t, const uint8_t *d)
 {
   SimCan *c = Can(h);
-  Msg m;
-  CHECK(c->busy && c->normal);
+  uint32_t put = (c->tx_get + c->tx_fill) % 6;
+  uint32_t *e = c->tx_ram + put * 18U;
+  CHECK(c->busy && c->normal && !in_irq);
   if (c->tx_fill == 6) { return HAL_ERROR; }
   CHECK(t->TxEventFifoControl == FDCAN_STORE_TX_EVENTS);
   CHECK(c->fd || t->FDFormat == FDCAN_CLASSIC_CAN);
-  m.id = t->Identifier; m.dlc = (uint8_t)t->DataLength;
-  m.flags = (t->IdType ? EXT : 0) | (t->TxFrameType ? RTR : 0) | (t->FDFormat ? FD : 0) |
-            (t->BitRateSwitch ? BRS : 0) | (t->ErrorStateIndicator ? ESI : 0);
-  memcpy(m.data, d, Length(m.dlc, m.flags));
-  c->buf[(c->tx_get + c->tx_fill) % 6].msg = m;
-  c->buf[(c->tx_get + c->tx_fill) % 6].pending = true;
-  c->buf[(c->tx_get + c->tx_fill) % 6].cancel = false;
-  c->tx_fill++;
-  return HAL_OK;
-}
-HAL_StatusTypeDef HAL_FDCAN_GetTxEvent(FDCAN_HandleTypeDef *h, FDCAN_TxEventFifoTypeDef *e)
-{
-  SimCan *c = Can(h);
-  if (c->events.empty()) { return HAL_ERROR; }
-  e->TxTimestamp = c->events.front(); c->events.pop_front();
+  e[0] = (t->IdType ? t->Identifier : t->Identifier << 18) | t->IdType | t->TxFrameType |
+         t->ErrorStateIndicator;
+  e[1] = (t->MessageMarker << 24) | t->TxEventFifoControl | t->FDFormat | t->BitRateSwitch |
+         (t->DataLength << 16);
+  memcpy(&e[2], d, 64);
+  Advance((uint32_t)rand() % 8U);            /* the HAL takes its time */
+  *(&c->regs.TXBAR) = 1U << put;
   return HAL_OK;
 }
 static void SetTec(SimCan *c, uint32_t value)
@@ -270,7 +298,7 @@ static void BusStep(void)
   if (sender >= 0 && now_us >= frame_end)
   {
     int s = sender;
-    Msg m = s == 2 ? ecu_tx.front() : can[s].buf[can[s].tx_get].msg;
+    Msg m = s == 2 ? ecu_tx.front() : can[s].Tx(can[s].tx_get);
     bool ack = false;
     sender = -1;
     attempts++;
@@ -305,10 +333,14 @@ static void BusStep(void)
     else
     {
       SimCan *c = &can[s];
-      CHECK(c->events.size() < 6);
-      c->events.push_back((uint16_t)frame_start);
+      uint32_t *e = c->event_ram + ((c->ev_get + c->ev_fill) % 6U) * 2U;
+      bool by_play = (c->tx_ram[c->tx_get * 18U + 1U] >> 24) != 0U;
+      CHECK(c->ev_fill < 6);
+      c->ev_fill++; e[0] = 0U;
+      e[1] = (uint16_t)frame_start | (c->tx_ram[c->tx_get * 18U + 1U] & 0xFF000000U);
+      if (by_play) { played[s].push_back({ m, false, now_us - frame_end + frame_start }); }
       c->buf[c->tx_get].pending = false; c->tx_get = (c->tx_get + 1) % 6; c->tx_fill--;
-      bus_seen[s].push_back({ m, true, (uint32_t)frame_start });
+      bus_seen[s].push_back({ m, !by_play, (uint32_t)frame_start });
       ecu_got.push_back(m);
     }
     frame_end = now_us + 3;
@@ -316,13 +348,13 @@ static void BusStep(void)
   if (sender < 0 && now_us >= frame_end)
   {
     uint32_t best = 0xFFFFFFFFU;
-    const Msg *m = nullptr;
+    Msg next[3]; const Msg *m = nullptr;
     for (int i = 0; i < 3; i++)
     {
       const Msg *t = nullptr;
       if (i == 2) { t = (ecu_on && !ecu_tx.empty()) ? &ecu_tx.front() : nullptr; }
       else if (can[i].Active() && can[i].normal && can[i].tx_fill && can[i].buf[can[i].tx_get].pending)
-      { t = &can[i].buf[can[i].tx_get].msg; }
+      { next[i] = can[i].Tx(can[i].tx_get); t = &next[i]; }
       if (t == nullptr) { continue; }
       uint32_t prio = (t->flags & EXT) ? t->id : t->id << 18;
       if (prio < best) { best = prio; sender = i; m = t; }
@@ -355,18 +387,23 @@ static std::deque<Out> out_queue;
 static uint8_t *out_buffer; static uint32_t out_size, out_got; static uint64_t out_at;
 static uint8_t *in_buffer; static uint32_t in_size; static uint64_t in_at;
 static uint8_t *ep0_buffer;
+/* The endpoint of the playback. */
+static std::deque<std::vector<uint8_t>> play_queue;
+static uint8_t *play_buffer; static uint64_t play_at; static uint32_t play_got;
 static bool pc_reads = true, want_berr = false;
 USBD_StatusTypeDef USBD_LL_Transmit(USBD_HandleTypeDef *, uint8_t ep, uint8_t *b, uint32_t n)
 {
   CHECK(ep == GS_USB_IN_EP && in_buffer == nullptr);
   in_buffer = b; in_size = n; in_at = now_us + 8; return USBD_OK;
 }
-USBD_StatusTypeDef USBD_LL_PrepareReceive(USBD_HandleTypeDef *, uint8_t, uint8_t *b, uint32_t n)
+USBD_StatusTypeDef USBD_LL_PrepareReceive(USBD_HandleTypeDef *, uint8_t ep, uint8_t *b, uint32_t n)
 {
+  if (ep == GS_USB_PLAY_EP)
+  { CHECK(play_buffer == nullptr && n == 512U); play_buffer = b; play_at = now_us + 12; return USBD_OK; }
   CHECK(out_buffer == nullptr && n >= 512U);   /* a packet can have 512 bytes */
   out_buffer = b; out_size = n; out_at = now_us + 3; return USBD_OK;
 }
-uint32_t USBD_LL_GetRxDataSize(USBD_HandleTypeDef *, uint8_t) { return out_got; }
+uint32_t USBD_LL_GetRxDataSize(USBD_HandleTypeDef *, uint8_t ep) { return ep == GS_USB_PLAY_EP ? play_got : out_got; }
 USBD_StatusTypeDef USBD_CtlPrepareRx(USBD_HandleTypeDef *, uint8_t *b, uint32_t)
 { ep0_buffer = b; return USBD_OK; }
 
@@ -461,10 +498,36 @@ static void Interrupts(void)
     out_queue.pop_front();
     USBD_GS_USB.DataOut(&hUsbDeviceHS, 1);
   }
+  if (play_buffer != nullptr && now_us >= play_at && !play_queue.empty())
+  {
+    play_got = (uint32_t)play_queue.front().size();
+    memcpy(play_buffer, play_queue.front().data(), play_got);
+    play_buffer = nullptr; play_queue.pop_front();
+    USBD_GS_USB.DataOut(&hUsbDeviceHS, GS_USB_PLAY_EP);
+  }
   in_irq = false;
 }
+/* The timer interrupt comes before everything else. */
+static void TimerInterrupt(void)
+{
+#if BA2_CAN_PLAYBACK
+  if (in_tim3 || !sim_tim3_on || sim_primask != 0U) { return; }
+  while (sim_tim3_pending || (sim_tim3.SR.v & sim_tim3.DIER & TIM_SR_CC1IF))
+  {
+    bool before = in_irq;
+    sim_tim3_pending = false; in_irq = in_tim3 = true;
+    TIM3_IRQHandler();
+    in_irq = before; in_tim3 = false;
+  }
+#endif
+}
+static void Pass(void)
+{
+  now_us++; BusStep();
+  if ((uint16_t)now_us == sim_tim3.CCR1) { sim_tim3.SR.v |= TIM_SR_CC1IF; }
+}
 static void Advance(uint32_t us)
-{ while (us-- != 0U) { now_us++; BusStep(); HostStep(); Interrupts(); } }
+{ while (us-- != 0U) { Pass(); HostStep(); TimerInterrupt(); Interrupts(); TimerInterrupt(); } }
 
 static uint8_t Control(uint8_t request, int ch, const void *data, uint16_t n)
 {
@@ -527,7 +590,7 @@ static Msg Next(bool fd, uint32_t base)
   return m;
 }
 static void Forget(void)
-{ bus_seen[0].clear(); bus_seen[1].clear(); bus_log.clear(); ecu_got.clear(); }
+{ played[0].clear(); played[1].clear(); bus_seen[0].clear(); bus_seen[1].clear(); bus_log.clear(); ecu_got.clear(); }
 /* The PC has exactly the frames of the bus, in that order. */
 static void CheckStream(int ch, size_t own)
 {
@@ -540,7 +603,7 @@ static void CheckStream(int ch, size_t own)
   {
     CHECK(host[ch].got[i].own == bus_seen[ch][i].own);
     CHECK(host[ch].got[i].msg == bus_seen[ch][i].msg);
-    if (host[ch].times) { CHECK(host[ch].got[i].start == bus_seen[ch][i].start); }
+    if (host[ch].times) { CHECK(host[ch].got[i].start == (uint32_t)bus_seen[ch][i].start); }
     echoes += bus_seen[ch][i].own;
   }
   CHECK(echoes == own && host[ch].open.empty() && host[ch].queue.empty());
@@ -561,8 +624,9 @@ static uint8_t *ctl_data; static uint32_t ctl_size;
 static uint8_t Ask(uint8_t type, uint8_t request, uint16_t value, uint16_t n)
 {
   USBD_SetupReqTypedef r = { type, request, value, 0, n };
-  ctl_size = 0; ep0_buffer = nullptr;
-  return USBD_GS_USB.Setup(&hUsbDeviceHS, &r);
+  ctl_size = 0; ep0_buffer = nullptr; sim_stalled = false;
+  uint8_t rc = USBD_GS_USB.Setup(&hUsbDeviceHS, &r);
+  return sim_stalled ? (uint8_t)USBD_FAIL : rc;
 }
 #if TEST_CAN_TX
 static uint32_t GetState(int ch)
@@ -910,6 +974,10 @@ static void TestStopped(void)
 }
 #endif
 
+#if BA2_CAN_PLAYBACK
+#include "test_play.h"
+#endif
+
 int main(int argc, char **)
 {
   verbose = argc > 1;
@@ -918,11 +986,12 @@ int main(int argc, char **)
     SimCan &c = can[i];
     c.h = i == 0 ? &hfdcan3 : &hfdcan1; c.h->Instance = &c.regs;
     Reg *r = &c.regs.RXF0S;
-    for (int k = R_RXF0S; k <= R_ECR; k++) { r[k].can = &c; r[k].kind = k; }
+    for (int k = R_RXF0S; k <= R_TXBAR; k++) { r[k].can = &c; r[k].kind = k; }
     /* Message RAM addresses have 32 bits. */
     c.rx_ram = (uint32_t *)mmap(nullptr, 65536, PROT_READ | PROT_WRITE,
                                 MAP_PRIVATE | MAP_ANONYMOUS | MAP_32BIT, -1, 0);
     CHECK(c.rx_ram != MAP_FAILED);
+    c.event_ram = c.rx_ram + 64 * 18; c.tx_ram = c.event_ram + 12;
   }
   CAN_Sniffer_StartTime(); CAN_Sniffer_Init(); GS_USB_App_Init();
 #if TEST_HYPERRAM
@@ -936,7 +1005,7 @@ int main(int argc, char **)
   TestOldCounters();
   TestListenOnly(); TestPcStall(); TestTraffic(true, 500);
 #if TEST_HYPERRAM
-  TestSparse(); TestLoss(); TestSendingOff();
+  TestSparse(); TestLoss(); TestSendingOff(); TestPlayback();
   want_times = false; TestTraffic(true, 500);   /* a program that wants no times */
 #endif
   CHECK(now_us > 0x100000000ULL);

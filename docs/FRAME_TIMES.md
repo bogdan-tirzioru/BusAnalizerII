@@ -49,7 +49,8 @@ SavvyCAN shows the times of the PC.
 - `python-can` alone, without the `ba2` package, uses the times of the PC on
   Linux.
 - Firmware without HyperRAM (`BA2_ENABLE_HYPERRAM=0`) sends no times.
-- When a frame leaves is still decided by the PC. Exact sending is F5.
+- When a frame leaves is still decided by the PC. Exact sending:
+  [BLF_PLAYBACK.md](BLF_PLAYBACK.md).
 
 ## In the firmware
 
