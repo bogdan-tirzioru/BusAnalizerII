@@ -58,7 +58,7 @@ BA2_INTERFACE=virtual pytest python/examples           # Windows: set BA2_INTERF
 | `listen_only` | `True`: BA2 stays silent. Otherwise it acknowledges the frames of the others, so **all bit rates must be right, or it disturbs the bus** |
 | `database` | DBC or ARXML file, or a list of files of the same bus |
 | `serial` | which BA2, if several are connected. `ba2.devices()` lists them |
-| `allow_loss` | `True`: frames that BA2 lost are only counted. Otherwise they fail the test with `FramesLost` |
+| `allow_loss` | `True`: frames that BA2 or the PC lost are only counted. Otherwise they fail the test with `FramesLost` |
 | `wait` | seconds to wait for BA2 to appear, for example after a reset |
 | `interface` | `"virtual"` = without a board. `"usb"` = the Windows way on Linux |
 

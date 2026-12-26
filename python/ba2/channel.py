@@ -49,7 +49,7 @@ class Channel:
         self.exact_times = exact_times   # measured by BA2, else by the PC
         self.bitrate, self.data_bitrate = bitrate, data_bitrate
         self.allow_loss = allow_loss
-        self.lost = 0                    # frames that BA2 did not bring to the PC
+        self.lost = 0                    # frames that BA2 or the PC lost
         self.bus_errors = 0              # reports of BA2, at most 1000 a second
         self.last_bus_error = ""
         self.state = "active"            # or warning, passive, bus-off
@@ -300,12 +300,17 @@ class Channel:
     # ---- reader thread
 
     def _read(self) -> None:
+        take_lost = getattr(self.bus, "take_lost", lambda: 0)      # only linux.py has it
         while not self._closing:
             try:
                 m = self.bus.recv(0.1)
                 now = time.monotonic()
                 if m is None:
                     continue
+                if (lost := take_lost()):
+                    with self._changed:
+                        self._lose(lost, f"the PC was too busy and lost {lost} frames here. A "
+                                   "larger buffer helps: sudo sysctl net.core.rmem_max=8388608", now)
                 if m.is_error_frame:
                     self._bus_error(BusError.decode(m.arbitration_id, m.data, m.timestamp), now)
                     continue
@@ -338,15 +343,17 @@ class Channel:
                 self.bus_errors += 1
                 self.last_bus_error = error.text
             if error.lost:
-                self.lost += error.lost
-                if not self.allow_loss:
-                    self._received.append((now, FramesLost(
-                        f"{self.name}: BA2 lost {error.lost} or more frames here. The error log "
-                        "tells where (ba2 errors)", error.lost)))
-                    self._count += 1
+                self._lose(error.lost, f"BA2 lost {error.lost} or more frames here. The error "
+                           "log tells where (ba2 errors)", now)
             self._changed.notify_all()
         if error.stopped:
             self._fail(f"{self.name}: {STOPPED}")
+
+    def _lose(self, count: int, text: str, now: float) -> None:
+        self.lost += count
+        if not self.allow_loss:
+            self._received.append((now, FramesLost(f"{self.name}: {text}", count)))
+            self._count += 1
 
     def _fail(self, text: str) -> None:
         with self._changed:

@@ -95,6 +95,11 @@ in `channel.lost`. Bus errors never fail a test by themselves: see `channel.bus_
 `ba2 status` has the number. Older versions of `candump` print `Error class 0x2a8 is invalid`; the frame
 is right, they only don't know the counter flag.
 
+**A busy Linux PC** can lose frames too, when a program doesn't get to read for a long time. Linux drops
+them without a word, so the package counts them and reports them with `FramesLost` as well (`the PC was
+too busy`). Many PCs allow only a small buffer. `sudo sysctl net.core.rmem_max=8388608` gives the 8 MB
+that the package asks for; a file in `/etc/sysctl.d` keeps it after a restart of the PC.
+
 The state belongs to the session: the error counters of an earlier one are cleared when both channels
 were off, and not reported otherwise. Only a channel that sends while the other one stays open can
 start as `warning` or `passive`, because it really is.

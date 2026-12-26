@@ -229,6 +229,18 @@ def test_lost_frames_are_told_at_their_place(fake):
         channel.wait_for(2)
 
 
+def test_frames_lost_in_the_pc():
+    bus = FakeBus()
+    waiting = [0, 7, 0]
+    bus.take_lost = lambda: waiting.pop(0)
+    with Channel(bus, "J4") as channel:
+        bus.queue += [frame(1), frame(2), frame(3)]
+        assert channel.receive().id == 1
+        with pytest.raises(FramesLost, match="J4: the PC was too busy and lost 7"):
+            channel.receive()
+        assert [channel.receive().id for _ in range(2)] == [2, 3] and channel.lost == 7
+
+
 def test_loss_can_be_allowed():
     bus = FakeBus()
     with Channel(bus, "J4", allow_loss=True) as channel:

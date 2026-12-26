@@ -31,6 +31,7 @@ jobs:
           sudo modprobe vcan || { sudo apt-get update && sudo apt-get install -y "linux-modules-extra-$(uname -r)" && sudo modprobe vcan; }
           sudo ip link add vcan0 mtu 72 type vcan
           sudo ip link set vcan0 up
+          sudo sysctl net.core.rmem_max=8388608
       - run: pip install -e "./python[test]"
       - run: python -m pytest -v
         working-directory: python
