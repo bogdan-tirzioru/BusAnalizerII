@@ -41,6 +41,19 @@ with tempfile.TemporaryDirectory() as d:
     assert "TRIGGER  frame can1 1ABCDEF0" in open(d + "/x.log.events.txt").read()
 assert struct.calcsize(ba2.Device.FORMAT) == 60
 
+# A state event of version 2, and damaged records with a lost marker behind them.
+state = bytearray(event(ba2.EV_STATE, T))
+state[6] = 2
+struct.pack_into("<2I2B", state, 48, 7, 9, 0, 2)
+hole = struct.pack("<IHBB64x", ba2.EV_DAMAGED, 0, 2, ba2.EVENT)
+raw = b"".join([bytes(state), frame(T + 5, 1, 0, 0), hole, hole,
+                frame(T + 90000, 2, 0, 0), event(ba2.EV_TIME, T + 90010), frame(T + 90020, 3, 0, 0)])
+r = list(ba2.decode(raw))
+assert [x.time_us - T for x in r if x.kind == 0] == [5, 90000, 90020]
+assert "J4: bus passive, 9 frames lost" in ba2.event_text(r[0])
+assert "J5: bus active, 7 frames lost" in ba2.event_text(r[0])
+assert "damaged" in ba2.event_text(r[2])
+
 def test_linux_bulk():
     """The kernel writes the records into the buffer during the ioctl."""
     import ctypes

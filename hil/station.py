@@ -6,10 +6,13 @@
 
 It tests the firmware that is on the board, without the J-Link:
 
-  devices   BA2 is found
+  devices   BA2 is found, and which firmware it has
   send      `ba2 check`: J4 to J5, back and both at once, every frame compared
   signals   python/examples: signals by name, with a DBC and with an ARXML
   receive   can_suite.py: the frames of the CAN generator on J4 and J5
+
+After each part it asks BA2 for its error log. A part fails when BA2 lost frames,
+restarted or noted any other error meanwhile, even if all frames were right.
 
 J4, J5 and the CAN generator are on one bus. The generator gets the bit rates of
 each check and stays quiet, except in the last part. Without it on the bus:
@@ -65,6 +68,38 @@ def quiet_generator(port, log_path, bitrate, data_bitrate):
         gen.close()
 
 
+class Watch:
+    """What BA2 says about itself. Old firmware can't, then this is left out."""
+
+    def __init__(self):
+        import ba2
+        self.ba2, self.number, self.why_not = ba2, 0, ""
+        try:
+            print(f"BA2: {ba2.version()}", flush=True)
+            self.boots = ba2.status().boots
+            self.number = max((e.number for e in ba2.errors()), default=0)
+        except ba2.Ba2Error as e:
+            self.why_not = str(e)
+            print(f"NOTE: BA2's own error log is not checked: {e}", flush=True)
+
+    def news(self):
+        """New lines of the error log, and a restart."""
+        if self.why_not:
+            return []
+        try:
+            boots = self.ba2.status().boots
+            log = self.ba2.errors()
+        except self.ba2.Ba2Error as e:
+            return [f"BA2 does not answer any more: {e}"]
+        out = [str(e) for e in log if e.number > self.number]
+        if boots < self.boots:
+            out.append("BA2 was without power")
+        elif boots > self.boots:
+            out.append(f"BA2 restarted {boots - self.boots} times")
+        self.boots, self.number = boots, max((e.number for e in log), default=0)
+        return out
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -87,17 +122,27 @@ def main():
     os.makedirs(a.out, exist_ok=True)
     env = {**os.environ, "BA2_INTERFACE": a.interface, "PYTHONUTF8": "1"}
     results = []
+    noted = []
+    watch = None
 
     def part(name, args, log):
         print(f"----- {name} -----", flush=True)
         start = time.monotonic()
         rc = run(args, os.path.join(a.out, log), env)
+        news = watch.news() if watch else []
+        for line in news:
+            print(f"BA2 noted: {line}", flush=True)
+        noted.extend(f"{name}: {line}" for line in news)
+        rc = rc or bool(news)
         results.append((name, rc, time.monotonic() - start))
         return rc
 
     def summary(error=""):
         lines = [f"{'PASS' if rc == 0 else 'FAIL'} {name} ({seconds:.0f} s)"
                  for name, rc, seconds in results]
+        lines += [f"     BA2 noted in {line}" for line in noted]
+        if watch and watch.why_not:
+            lines.append("NOTE: BA2's own error log was not checked, see above")
         if error:
             lines.append(f"ERROR: {error}")
         ok = not error and all(rc == 0 for _, rc, _ in results)
@@ -113,6 +158,7 @@ def main():
             return summary("CAN generator not found")
         if part("BA2 is found", ["-m", "ba2", "devices"], "devices.txt"):
             return summary("without BA2 there is nothing to test")
+        watch = Watch()
         for bitrate, data_bitrate in BIT_RATES:
             only = str(bitrate) + (f"/{data_bitrate}" if data_bitrate else "")
             log = f"send-{only.replace('/', '-')}"
